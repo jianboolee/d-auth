@@ -18,15 +18,30 @@ Postgres / Redis 不再单独占端口，用默认的 5432 / 6379。
 
 ## 本地开发
 
+本地统一用 **http://auth.dev.test** 访问，不再用 `localhost:<端口>`。由同级仓库
+`../dev-proxy`（Caddy）按 Host 分发：`/v1`、`/health`、`/static` 转 8681，其余转 8682。
+好处是浏览器里 origin 稳定、Cookie 能挂在 `.dev.test` 上跨子系统共享，和线上的
+单入口形态一致。
+
 ```bash
+# 一次性：*.dev.test 解析到 127.0.0.1 + 起代理（详见 ../dev-proxy/README.md）
+cd ../dev-proxy && ./setup-dns.sh && docker compose up -d
+
+cd ../d-auth
 cp .env.example .env
 make up          # Postgres :5432 + Redis :6379（默认端口）
-make api         # http://localhost:8681（air 热重载，启动时自动 migrate）
-make web         # http://localhost:8682 （/v1 代理到 8681）
+make api         # 后端 :8681（air 热重载，启动时自动 migrate）
+make web         # 前端 :8682（/v1 代理到 8681）
 ```
+
+浏览器打开 **http://auth.dev.test**。端口只是本机进程绑定，不需要出现在地址栏。
 
 `make api` 用 air 热重载，改 `.go` 会自动重建重启（首次用需 `go install github.com/air-verse/air@v1.66.0`）。
 不想用热重载时直接跑：`cd api && HTTP_PORT=8681 go run ./cmd/server`。
+
+没起 dev-proxy 时，把 `.env` 的 `DAUTH_PUBLIC_URL` / `DAUTH_WEB_ORIGIN` /
+`DAUTH_JWT_ISSUER` 改回 `http://localhost:8681`、`http://localhost:8682`，并用
+`http://localhost:8682` 访问（此时 Cookie 域须留空，否则浏览器不认）。
 
 端口起不来先看占用。本项目独占 8680-8682，占用者多半是上次没退干净的 `make api` / `make web`：
 
@@ -37,7 +52,8 @@ make stop        # 停掉 8680-8682 上的残留进程与 dev 容器栈，不动
 `make api` / `make web` 启动前也会预检端口，被占用时直接打印占用进程的 PID 与命令行。
 要连 Postgres / Redis 一起停，用 `make down`。
 
-或热重载一体（容器内）：`make docker-dev`，浏览器打开 http://localhost:8682。
+或热重载一体（容器内）：`make docker-dev`，浏览器打开 http://localhost:8682
+（容器栈没走 dev-proxy，仍是端口直连）。
 
 小程序 web-view / iframe 使用无侧栏地址：`/embed/login`、`/embed/account/profile`。
 

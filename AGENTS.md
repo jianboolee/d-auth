@@ -51,6 +51,42 @@ make bare-rollback   # 需要时切回 docker
    验证码 IP 限流会误封全体用户。
 5. **`/opt/d-auth` 权限是 755。** 不能是 700，否则 nginx 用户进不去 `web/`。
 
+## 调研纪律：先读文档，带着问题查
+
+**这个仓库的文档密度高于平均水平**（README 端口表、`docs/sso-return-to.md` 的
+origin 与 issuer 规则、本文件、`deploy/baremetal/PITFALLS.md`）。大部分「藏在代码
+里的设计意图」其实都写在文档里，从源码重新推导一遍是纯浪费。
+
+1. **先读文档，再读源码。** 动手前读 `README.md`、本文件、以及 `docs/` 下相关
+   的篇目。文档已经说清的部分不要再去代码里验证一遍。只有在文档与代码可能
+   已经不一致时，才用代码取证。
+2. **改之前先写下要回答的问题，答完就动手。** 例如「issuer 会不会影响别的仓库」
+   「Cookie 域和 origin 是否匹配」——列出来，逐个答，答完立刻编辑，不要顺手
+   再逛一圈。
+3. **筛选每条查询：它能不能改变下一步的编辑？** 不能就跳过。典型反例：翻遍
+   所有兄弟仓库的 env 全文、读与任务无关的工具源码、同一个结论换第二种方式
+   再验证一次。
+
+判断标准是**改动会不会悄悄改坏别处**（如 `DAUTH_JWT_ISSUER` 被下游校验），
+而不是「还有没有更多细节可看」。前者查完即停，后者没有终点。
+
+## 本地开发：统一走 auth.dev.test
+
+本地访问一律用 **`http://auth.dev.test`**，不用 `localhost:<端口>`。由同级仓库
+`../dev-proxy`（Caddy）按 Host 分发：`/v1`、`/health`、`/static` → 8681，其余 → 8682。
+
+这意味着本地也是**单入口形态**（和线上一致），API origin 与页面 origin 合一，
+Cookie 挂在 `.dev.test` 上跨子系统共享。改 `.env` 时注意：
+
+- `DAUTH_PUBLIC_URL` / `DAUTH_WEB_ORIGIN` / `DAUTH_JWT_ISSUER` 都是
+  `http://auth.dev.test`，CORS 与回跳白名单只需 `http://*.dev.test`
+- **`DAUTH_JWT_ISSUER` 写进每枚 token 的 `iss`**，下游 d-note / d-camp /
+  d-specs / d-upload 的本地 `.env` 必须逐字一致，改它要同步改那四个仓库
+- 没起 dev-proxy 时退回 `http://localhost:8681` / `:8682`，此时 Cookie 域须留空
+
+详见 [README.md 的本地开发一节](README.md#本地开发) 与
+`../dev-proxy/README.md`。
+
 ## 其它
 
 - 不要在新代码里引入 cgo：后端现有依赖链（`jackc/pgx/v5`）是纯 Go，`CGO_ENABLED=0`

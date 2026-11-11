@@ -71,29 +71,34 @@ DAUTH_ALLOWED_ORIGINS=https://auth.x-rv.com,https://*.x-rv.com
 Cookie 跨域读取 d-auth 响应（Cookie 本身已设 `Domain=.x-rv.com`）。只有在
 「所有子域都是自有可信应用、无子域接管风险、无托管用户内容的子域」时才使用通配。
 
-## 页面 origin ≠ API origin（本次 404 的教训）
+## 页面 origin 与 API origin
 
-子系统的 SSO 跳转地址**必须指向页面端口，不是 API 端口**：
+子系统的 SSO 跳转地址必须指向**能返回页面**的入口：
 
 | 环境 | API（`DAUTH_PUBLIC_URL` / issuer） | 页面（跳转应指向这里） |
 |---|---|---|
-| 本地 dev | 8681（gin，只有 `/v1`、`/health`、`/static`，**没有 SPA fallback**） | **8682**（Vite） |
+| 本地 dev（dev-proxy） | `http://auth.dev.test`（`/v1`→8681） | `http://auth.dev.test`（其余→8682，同一入口） |
+| 本地 dev（直连端口） | `http://localhost:8681` | **`http://localhost:8682`**（Vite） |
 | docker 单入口 | 8680（nginx 反代 `/v1`→8681） | **8680**（nginx `try_files` 回退 index.html） |
 | 生产 | auth.x-rv.com（nginx 一体化） | auth.x-rv.com |
 
 gin 没有、也刻意不加 SPA fallback：本地 dev 的前端产物由 Vite 即时提供，8681
-serve 一份 `web/dist` 快照只会造成「页面永远落后于源码」的假象。代价是指向
-API 端口的页面 URL 会 404——曾踩坑：d-note 的 `DAUTH_SSO_BASE_URL` 缺省回退到
-`DAUTH_BASE_URL`（API origin 8681），跳过去就是 404。本地开发须显式配置指向
-页面端口：
+serve 一份 `web/dist` 快照只会造成「页面永远落后于源码」的假象。所以直连
+8681 时页面 URL 会 404——曾踩坑：d-note 的 `DAUTH_SSO_BASE_URL` 缺省回退到
+`DAUTH_BASE_URL`（API origin 8681），跳过去就是 404。
+
+用 dev-proxy 后本地也是单入口，不再有这个问题，子系统两个地址都配它即可：
 
 ```
-# d-note backend/.env
-DAUTH_SSO_BASE_URL=http://localhost:8682
+# 子系统 backend/.env
+DAUTH_BASE_URL=http://auth.dev.test
+DAUTH_SSO_BASE_URL=http://auth.dev.test
+DAUTH_JWT_ISSUER=http://auth.dev.test
 ```
 
-生产两者同域名（nginx 一体化），无此问题。另外 `DAUTH_PUBLIC_URL` 兼作 JWT
-`iss`（子系统按它验签），**不要**为了页面跳转去改它。
+只有不走 dev-proxy 的直连模式才需要把 SSO 地址单独指向 8682。
+`DAUTH_PUBLIC_URL` 兼作 JWT `iss`（子系统按它验签），改它必须同步所有校验方的
+`DAUTH_JWT_ISSUER`，否则旧 token 全部 401。
 
 ## 决策记录：环境级白名单，而非 per-client
 
@@ -118,7 +123,7 @@ d-note 侧的对接 spec（`d-note/docs/dauth-sso-required-changes.md`）原设�
 
 ## 验收
 
-- 未登录访问 `http://localhost:8682/login?client=web_dnote&return_to=http%3A%2F%2Flocalhost%3A5200%2F`
+- 未登录访问 `http://auth.dev.test/login?client=web_dnote&return_to=http%3A%2F%2Fnote.dev.test%2F`
   → 登录成功后整页跳回 d-note，且 d-note 已登录。
 - `return_to=https://evil.example.com` → 不跳转，停在账户中心。
 - 已登录直接访问带合法 `return_to` 的 `/login` → 立即跳回（免登场景）。
