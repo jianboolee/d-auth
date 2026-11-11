@@ -4,9 +4,9 @@
 ## 计划落地
 
 ## 待落实
+- [ ] 修复 access cookie 到期后业务侧无法判断“还能续期”的问题（见 `docs/cookie.md`「已知缺口」）：优先增加非敏感 `dauth_signed_in` 标记 cookie，业务后端据此返回 401 触发续期；不要改 refresh cookie 的 Path
 - [ ] 
 - [ ] 
-- [ ]
 - [ ]
 
 ## 待定

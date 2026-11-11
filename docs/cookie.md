@@ -24,11 +24,47 @@
   `credentials: "include"`），拿到新 `dauth_access` 后重试原请求，无需整页跳转。
 - **access 过期自动续期**：SDK 在 cookie 模式下遇到 401 `UNAUTHORIZED` 会先调用
   refresh 再重试原请求（同一页面并发 401 只发起一次续期）；`GET /v1/auth/session`
-  探针在 access 过期但 refresh 有效时也会静默续期并返回当前用户。因此用户只会在
+  探针在 access 过期但 refresh 有效时也会静默续期并返回当前用户。因此用户通常只会在
   refresh 过期（默认 30d）或主动退出后需要重新登录。
+  注意：业务站自己探测登录态时有一个前提——请求里还能看到“过期但仍在”的 access，
+  才会得到 401；如果浏览器已经把过期的 access cookie 删掉，业务侧看到的是“没有
+  token”，不会触发上面的 401 续期。详见下一节。
 - **吊销窗口**：读路径不查存储，因此停用/改密/登出后旧 access token 最多再活一个
   TTL（默认 1h）。真正的吊销点是 refresh：白名单里删掉后无法再续期。TTL 因此是
   唯一的吊销窗口，按需调小。
+
+## 已知缺口：access cookie 到期后，业务侧无法判断“还能续期”
+
+`dauth_access` 的 MaxAge 等于 access TTL（默认 1h）。到期后浏览器会直接删除这枚
+cookie，而 `dauth_refresh`（默认 30d）仍然有效。此时业务后端收到的请求里没有
+access token，只能按未登录处理。业务前端自己的登录探针也收不到 401，不会走
+「401 → refresh」的自动续期链路；如果页面碰巧还调用了其它需要 access 的接口，
+SDK 仍可能靠那条 401 续期成功，但只做 session 探针的页面会直接判成未登录。
+结果是 refresh 明明有效，用户却被业务站判成掉线。
+
+d-used 已踩到：access 到期后 `/api/v1/auth/session` 返回 `{data:null}`，依赖该探针
+的页面会清空登录态（d-used 仓库提交 `a5339e0` 的临时缓解：本机记录“曾登录”提示，
+`data:null` 时先调 `GET /v1/auth/session` 静默续期再重试）。这个缓解只覆盖
+“本浏览器登录过”的场景；换浏览器、首次从其它子域 SSO 进来、或本地提示被清掉时
+仍会掉线。
+
+**不能通过把 `dauth_refresh` 的 Path 改成 `/` 来解决。** 那会让 30 天有效的 refresh
+token 出现在所有业务后端、网关和访问日志里，违背本文件的隔离前提。
+
+建议在 d-auth 侧根治（二选一，需排期）：
+
+1. **增加非敏感会话标记 cookie（推荐）**：例如 `dauth_signed_in=1`（按现有
+   `__Secure-` 前缀约定命名），Path=`/`、MaxAge=refresh TTL、HttpOnly；
+   登录/续期时写入，退出或 refresh 失效时清除。
+   业务后端在「没有 access，但标记存在」时返回 401，复用现有续期链路。标记只是
+   “可能还有会话”的提示，不能用于认证；伪造它最多换来一次失败的 refresh。
+2. **让 access cookie 保留到 refresh 过期**：把 `dauth_access` 的 MaxAge 改为
+   refresh TTL。过期 JWT 仍会随请求发送，业务验签失败后返回 401。实现最小，但过期
+   token 会在所有子域继续携带，且 refresh 失效后需要主动清理 cookie，语义不如方案 1
+   干净。
+
+两种方案都有过渡问题：存量用户的旧 cookie 没有标记，部署后第一次 access 过期仍可能
+掉线一次；需要保留 d-used 侧的前端提示，或做一次性探测。
 
 业务站用 `@donktech/d-auth-sdk`，`mode: "cookie"`，`baseURL` 填账户中心 origin。请求自动 `credentials: include` 且带 `X-DAuth-Client`。
 
