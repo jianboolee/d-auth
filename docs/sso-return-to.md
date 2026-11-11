@@ -45,6 +45,32 @@ GET /v1/auth/return-target?client=…&return_to=…
 缺省含 `http://localhost:5200,http://127.0.0.1:5200`（本地 d-note）。条目即使
 多写了 path 也按 origin 归一后匹配。
 
+### 子域通配
+
+支持 `https://*.x-rv.com` 这种写法，一次覆盖该域名下的所有子域，新增业务不必
+再回来改配置：
+
+```bash
+DAUTH_ALLOWED_RETURN_ORIGINS=https://note.x-rv.com,https://*.x-rv.com
+DAUTH_ALLOWED_ORIGINS=https://auth.x-rv.com,https://*.x-rv.com
+```
+
+两条白名单（CORS 与登录回跳）共用 `api/internal/httpx/originmatch.go` 的同一套
+匹配规则，行为一致：
+
+| 规则 | 说明 |
+| --- | --- |
+| 只匹配子域 | `*.x-rv.com` 命中 `note.x-rv.com`、`a.b.x-rv.com`，**不命中裸域** `x-rv.com` |
+| 按标签边界 | 不命中 `evilx-rv.com`，也不命中 `x-rv.com.evil.example`（后缀必须顶到末尾） |
+| scheme 一致 | `https://*.x-rv.com` 不命中 `http://note.x-rv.com` |
+| 端口一致 | 不命中 `https://note.x-rv.com:8443`（默认端口已归一化） |
+| 非法写法 fail-closed | `*.com`、`*.*.x-rv.com`、`x*.x-rv.com`、带 path 的条目会被忽略，启动时打 ERROR 日志，**绝不退化成全放行** |
+
+⚠️ **安全边界**：CORS 是带 `Access-Control-Allow-Credentials: true` 的，放行
+`*.x-rv.com` 等于信任该域名下**所有**子域——它们都能带着用户的 `dauth_access`
+Cookie 跨域读取 d-auth 响应（Cookie 本身已设 `Domain=.x-rv.com`）。只有在
+「所有子域都是自有可信应用、无子域接管风险、无托管用户内容的子域」时才使用通配。
+
 ## 页面 origin ≠ API origin（本次 404 的教训）
 
 子系统的 SSO 跳转地址**必须指向页面端口，不是 API 端口**：

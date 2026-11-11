@@ -27,6 +27,10 @@ func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service
 		slog.Error("set trusted proxies", "err", err, "proxies", cfg.TrustedProxies)
 	}
 	r.Use(Recover(), RequestID(), Logger(), CORS(cfg))
+	// 登录回跳白名单与 CORS 共用同一套匹配规则，这里同样把非法通配条目暴露到启动日志。
+	if invalid := newOriginMatcher(cfg.ReturnOrigins).Invalid(); len(invalid) > 0 {
+		slog.Error("登录回跳白名单存在无法解析的通配条目，已忽略（不会放行）", "entries", invalid)
+	}
 
 	h := &Handlers{Cfg: cfg, Auth: authSvc, Users: users, Admin: adm, LegalDocs: legalSvc, Profiles: profiles}
 

@@ -51,14 +51,18 @@ func Logger() gin.HandlerFunc {
 }
 
 func CORS(cfg *config.Config) gin.HandlerFunc {
-	allow := map[string]struct{}{}
-	for _, o := range cfg.AllowedOrigins {
-		allow[o] = struct{}{}
+	// 支持精确 origin 与子域通配（https://*.x-rv.com），规则见 originmatch.go。
+	matcher := newOriginMatcher(cfg.AllowedOrigins)
+	if matcher.HasWildcard() {
+		slog.Warn("CORS 白名单包含子域通配：任何匹配的子域都能携带 Cookie 跨域读取 d-auth 响应，请确认这些子域均为自有可信应用")
+	}
+	if invalid := matcher.Invalid(); len(invalid) > 0 {
+		slog.Error("CORS 白名单存在无法解析的通配条目，已忽略（不会放行）", "entries", invalid)
 	}
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
 		if origin != "" {
-			if _, ok := allow[origin]; ok || cfg.IsDev() {
+			if matcher.Match(origin) || cfg.IsDev() {
 				c.Header("Access-Control-Allow-Origin", origin)
 				c.Header("Access-Control-Allow-Credentials", "true")
 				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-DAuth-Client, X-Request-Id")

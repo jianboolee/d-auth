@@ -51,21 +51,18 @@ func originOf(raw string) string {
 	return origin
 }
 
-// matchReturnTarget 判断 return_to 是否命中白名单。白名单条目同样按 origin
-// 解析（多写的 path 会被忽略）。localhost 与 127.0.0.1 是两个不同 origin，需
-// 分别登记——本地 cookie 是 host-only 的，不跨主机名传递。
+// matchReturnTarget 判断 return_to 是否命中白名单。白名单条目按 origin 解析
+// （多写的 path 会被忽略），支持精确 origin 与子域通配
+// （https://*.x-rv.com），规则与 CORS 共用 originmatch.go 的同一套实现。
+// localhost 与 127.0.0.1 是两个不同 origin，需分别登记——本地 cookie 是
+// host-only 的，不跨主机名传递。
 func matchReturnTarget(returnTo string, allowed []string) bool {
 	origin := originOf(returnTo)
 	if origin == "" {
 		return false
 	}
-	for _, a := range allowed {
-		// 非法配置条目跳过而不是放行（fail-closed）。
-		if o := originOf(a); o != "" && o == origin {
-			return true
-		}
-	}
-	return false
+	// 配置条目非法时 newOriginMatcher 会跳过（fail-closed），不会退化为全放行。
+	return newOriginMatcher(allowed).Match(origin)
 }
 
 // ReturnTarget GET /v1/auth/return-target —— 登录回跳的只读校验端点。
