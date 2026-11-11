@@ -19,6 +19,8 @@ export default defineConfig({
     exclude: ["@donktech/d-auth-admin", "@donktech/d-auth-sdk"],
   },
   server: {
+    // 允许本地开发域名（dev-proxy 转发时 Host 是 auth.dev.test）
+    allowedHosts: [".dev.test"],
     host: "0.0.0.0",
     port: webPort,
     strictPort: true,
