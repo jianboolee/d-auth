@@ -61,36 +61,27 @@ make stop        # 停掉 8680-8682 上的残留进程与 dev 容器栈，不动
 
 ## 部署
 
-**默认走裸机方案**（本地构建二进制 + 静态文件，上传到服务器用 systemd + 系统 nginx 运行）。
-Docker 方案完整保留，两种随时可切。详细说明见 [deploy/baremetal/README.md](deploy/baremetal/README.md)，
-踩坑记录与上线 checklist 见 [deploy/baremetal/PITFALLS.md](deploy/baremetal/PITFALLS.md)。
+**默认走 Docker 方案**（全栈单镜像：nginx:80 + Go API:8681，宿主机映射 **8680:80**）。
+裸机方案完整保留，两种随时可切。生产业务机用外部 Postgres / Redis，见
+`deploy/docker-compose.prod.yml` 与 `deploy/deploy-prod.sh`。
 
 ```bash
-make bare-check      # 预检服务器（不改动）
-make bare-build      # 只构建 dist/d-auth-bare-<tag>.tar.gz
-make bare-deploy     # 构建并部署到 root@39.106.1.234
-make bare-rollback   # 切回 docker 部署
+# 构建并推送到阿里云 ACR（:git-describe 与 :latest）
+make docker-push
+
+# 本机试跑（默认镜像 jianboo/d-auth:latest）
+make docker-run              # http://localhost:8680
+
+# 业务机更新（在 /opt/d-auth）
+./deploy-prod.sh
+# 或：
+# docker compose -f docker-compose.prod.yml --env-file .env.prod pull
+# docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 ```
 
-裸机方案要点：nginx 监听 **8680**（与容器映射出来的宿主端口一致），`/v1` `/health`
-`/static` 反代到 `127.0.0.1:8681`；持久化状态只有 `/opt/d-auth/data/`（JWT 私钥 +
-mock 上传文件）；环境变量共用同一份 `deploy/.env.prod`。切换时 `install.sh` /
-`rollback-to-docker.sh` 会自动搬运 `jwt-private.pem`，避免旧 token 失效。
-
-### Docker 方案（保留）
-
-全栈单镜像：nginx:80 + Go API:8681。宿主机映射 **8680:80**。
-
-```bash
-# 构建（默认 linux/amd64，镜像 jianboo/d-auth）
-make docker-build
-make docker-release          # 推送
-make docker-run              # 本机试跑，访问 http://localhost:8680
-
-# 服务器 / compose
-cp deploy/.env.example deploy/.env   # 填 POSTGRES_PASSWORD、DAUTH_MASTER_KEY
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
-```
+自带数据库的单机 compose：`cp deploy/.env.example deploy/.env`（填
+`POSTGRES_PASSWORD`、`DAUTH_MASTER_KEY`）后
+`docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d`。
 
 Portainer：粘贴 [deploy/portainer-stack.yml](deploy/portainer-stack.yml)，环境变量至少填 `POSTGRES_PASSWORD`、`DAUTH_MASTER_KEY`。已有数据库用 [deploy/portainer-stack-external-db.yml](deploy/portainer-stack-external-db.yml)。
 
@@ -101,6 +92,22 @@ Portainer：粘贴 [deploy/portainer-stack.yml](deploy/portainer-stack.yml)，�
 - `DAUTH_PUBLIC_URL=https://auth.x-rv.com`
 - `DAUTH_COOKIE_DOMAIN=.x-rv.com`
 - `DAUTH_COOKIE_SECURE=true`
+
+### 裸机方案（保留）
+
+本地构建二进制 + 静态文件，上传后用 systemd + 系统 nginx。说明见
+[deploy/baremetal/README.md](deploy/baremetal/README.md)，踩坑与 checklist 见
+[deploy/baremetal/PITFALLS.md](deploy/baremetal/PITFALLS.md)。
+
+```bash
+make bare-check      # 预检服务器（不改动）
+make bare-build      # 只构建 dist/d-auth-bare-<tag>.tar.gz
+make bare-deploy     # 构建并部署到 root@39.106.1.234
+make bare-rollback   # 切回 docker 部署
+```
+
+对外仍是 **8680**；环境变量共用 `deploy/.env.prod`。切换时 `install.sh` /
+`rollback-to-docker.sh` 会搬运 `jwt-private.pem`，避免旧 token 失效。
 
 ## 给其它项目用的 SDK
 

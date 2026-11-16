@@ -19,7 +19,7 @@ help:
 	@echo "  make docker-run     用发布镜像本地试跑 :$(APP_PORT)"
 	@echo "  make nginx-push     推送 deploy/nginx/*.conf 到服务器并 reload nginx"
 	@echo ""
-	@echo "  裸机部署（优先方案，见 deploy/baremetal/README.md）"
+	@echo "  裸机部署（备选，见 deploy/baremetal/README.md；默认请用 docker-push）"
 	@echo "  make bare-build     构建 dist/d-auth-bare-<tag>.tar.gz（不产镜像）"
 	@echo "  make bare-deploy    构建并部署到 $(PROD_SSH)（systemd + 系统 nginx）"
 	@echo "  make bare-check     只预检服务器，不改动"
@@ -168,10 +168,13 @@ docker-release:
 
 # 构建并推送到阿里云私有仓库，同时打 git 版本标签与 latest。
 # 构建阶段在 BUILDPLATFORM 原生跑，Go 交叉编译到 TARGETARCH（见 Dockerfile）。
+# --provenance=false/--sbom=false：ACR 拒收 Buildx 默认 attestation 里的
+# application/vnd.oci.empty.v1+json（unknown manifest class）。
 # 需先 docker login $(REGISTRY 的域名部分)。覆盖：make docker-push REGISTRY=... RELEASE_TAG=v1.2.3
 docker-push:
 	@echo "推送 $(REGISTRY):$(RELEASE_TAG) 与 :latest ($(DOCKER_PLATFORMS))"
 	docker buildx build --platform $(DOCKER_PLATFORMS) \
+		--provenance=false --sbom=false \
 		-t $(REGISTRY):$(RELEASE_TAG) \
 		-t $(REGISTRY):latest \
 		--push .
