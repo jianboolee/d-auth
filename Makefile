@@ -58,7 +58,7 @@ AIR_VERSION ?= v1.66.0
 # ---------- 裸机部署（deploy/baremetal/）----------
 # 直接上传二进制 + 静态文件，用 systemd + 系统 nginx 运行。与 docker 方案互斥
 # （都占用 8680），但共用同一份 deploy/.env.prod，可随时来回切。
-PROD_SSH ?= root@47.95.176.70
+PROD_SSH ?= root@39.106.1.234
 PROD_PORT ?= 22
 BARE_GOARCH ?= amd64
 

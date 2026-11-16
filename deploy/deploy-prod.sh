@@ -103,6 +103,6 @@ echo "▶ 本地探活 http://127.0.0.1:${APP_PORT}/health"
 curl -fsS --max-time 5 "http://127.0.0.1:${APP_PORT}/health" && echo "" || fail "本机 /health 不可达，见 docker logs d-auth"
 
 echo ""
-ok "部署完成：http://127.0.0.1:${APP_PORT}（内网 http://172.17.255.64:${APP_PORT}）"
+ok "部署完成：http://127.0.0.1:${APP_PORT}（内网 http://172.17.8.168:${APP_PORT}）"
 echo "   入口机反代：https://auth.x-rv.com"
 echo "   查看日志：docker logs -f d-auth"

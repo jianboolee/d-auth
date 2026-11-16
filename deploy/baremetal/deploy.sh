@@ -8,14 +8,14 @@
 #   ./deploy.sh --check         # 只让远端做预检，不改动任何东西
 #   PROD_SSH=root@1.2.3.4 ./deploy.sh
 #
-# 需要免密 SSH 到业务机。默认目标与 d-camp / d-specs 一致：root@47.95.176.70。
+# 需要免密 SSH 到业务机。默认目标与 d-camp / d-specs 一致：root@39.106.1.234。
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/../.." && pwd)"
 cd "$ROOT"
 
-PROD_SSH="${PROD_SSH:-root@47.95.176.70}"
+PROD_SSH="${PROD_SSH:-root@39.106.1.234}"
 PROD_PORT="${PROD_PORT:-22}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/d-auth}"
 INCOMING="/tmp/d-auth-deploy"

@@ -35,7 +35,7 @@
 
 ### 1.2 生产验证的关键证据
 
-2026-10-31 在业务机（Alibaba Cloud Linux 3，内网 172.17.255.64）实际切换，
+2026-10-31 在业务机（Alibaba Cloud Linux 3，内网 172.17.8.168）实际切换，
 用「私钥指纹 + JWKS 公钥指纹」双重比对证明私钥没有重建：
 
 | 时点 | 私钥 md5 | JWKS kid | 公钥 n 的 sha256 前 32 位 |
@@ -168,7 +168,7 @@ for k in APP_ENV DAUTH_HTTP_ADDR HTTP_PORT DAUTH_JWT_PRIVATE_KEY_PATH; do
 - `rollback-to-docker.sh` 会主动 `systemctl disable --now d-auth`
 - 两种情况都**不会**同时跑起来抢端口
 
-这样做的收益是入口机 `39.107.77.69` 的 `proxy_pass http://172.17.255.64:8680`
+这样做的收益是入口机 `39.107.77.69` 的 `proxy_pass http://172.17.8.168:8680`
 一个字都不用改，切换对上游透明。
 
 ---

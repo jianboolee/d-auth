@@ -68,7 +68,7 @@ Docker 方案完整保留，两种随时可切。详细说明见 [deploy/baremet
 ```bash
 make bare-check      # 预检服务器（不改动）
 make bare-build      # 只构建 dist/d-auth-bare-<tag>.tar.gz
-make bare-deploy     # 构建并部署到 root@47.95.176.70
+make bare-deploy     # 构建并部署到 root@39.106.1.234
 make bare-rollback   # 切回 docker 部署
 ```
 

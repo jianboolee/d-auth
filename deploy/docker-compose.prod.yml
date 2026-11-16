@@ -4,7 +4,7 @@
 #   PostgreSQL / Redis 使用外部实例，由 .env.prod 的
 #   DATABASE_URL / REDIS_ADDR 指定，本文件不起数据库容器。
 #
-#   业务机（47.95.176.70，内网 172.17.255.64）：
+#   业务机（39.106.1.234，内网 172.17.8.168）：
 #     mkdir -p /opt/d-auth && cd /opt/d-auth
 #     放入 docker-compose.prod.yml / deploy-prod.sh / .env.prod（见 deploy/.env.prod.example）
 #     docker login registry.cn-beijing.aliyuncs.com
@@ -12,7 +12,7 @@
 #     docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 #
 #   端口绑 0.0.0.0:${APP_PORT}（默认 8680），入口机 nginx（172.17.255.63）
-#   经内网 172.17.255.64:8680 反代到此。
+#   经内网 172.17.8.168:8680 反代到此。
 #   ⚠️ 绑所有网卡后公网 EIP 上也会监听，需用安全组只放行入口机内网 172.17.255.63。
 # ============================================================
 
@@ -32,7 +32,7 @@ services:
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
       TZ: ${TZ:-Asia/Shanghai}
     ports:
-      # 绑所有网卡；入口机经内网 172.17.255.64:8680 访问。
+      # 绑所有网卡；入口机经内网 172.17.8.168:8680 访问。
       - "${APP_PORT:-8680}:80"
     volumes:
       - app_data:/app/data

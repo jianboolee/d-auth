@@ -20,7 +20,7 @@ Docker 方案完整保留，两者随时可切换。
 | JWT 私钥 | `app_data` 卷 `/app/data/jwt-private.pem` | `/opt/d-auth/data/jwt-private.pem` | **切换时必须搬运** |
 | 日志 | `docker logs -f d-auth` | `journalctl -u d-auth -f` | — |
 
-因为对外端口一致，入口机 `39.107.77.69` 的 `proxy_pass http://172.17.255.64:8680` 一个字都不用改，
+因为对外端口一致，入口机 `39.107.77.69` 的 `proxy_pass http://172.17.8.168:8680` 一个字都不用改，
 切换对上游完全透明。`DAUTH_TRUSTED_PROXIES` 也沿用原值：裸机少了 docker NAT 这一跳，但
 Gin 从 `X-Forwarded-For` 右往左回溯，最右仍是入口机 IP `172.17.255.63`，行为一致。
 

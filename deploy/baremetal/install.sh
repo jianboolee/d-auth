@@ -424,7 +424,7 @@ fi
 
 echo ""
 ok "部署完成（$TAG）"
-echo "   本机：http://127.0.0.1:8680    内网：http://172.17.255.64:8680"
+echo "   本机：http://127.0.0.1:8680    内网：http://172.17.8.168:8680"
 echo "   入口机反代：https://auth.x-rv.com"
 echo "   日志：journalctl -u d-auth -f"
 echo "   回滚到 docker：bash rollback-to-docker.sh"
