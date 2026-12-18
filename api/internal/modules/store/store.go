@@ -203,6 +203,24 @@ func (s *Store) UserByID(id string) (*models.User, error) {
 	return &u, nil
 }
 
+// DemoPoolUsers 按邮箱 LIKE 模式圈定「演示登录」的种子池：只取 active、
+// 未软删、且不带 admin/superadmin 角色的用户。模式来自配置（非用户输入），
+// 仍走参数绑定。返回空切片表示池为空，调用方据此回退正常登录。
+func (s *Store) DemoPoolUsers(emailPattern string) ([]models.User, error) {
+	var users []models.User
+	err := s.DB.Raw(`
+		SELECT u.* FROM auth_users u
+		JOIN auth_identities i ON i.user_id = u.id
+		WHERE i.type = 'email' AND i.identifier LIKE ?
+		  AND u.status = 'active' AND u.deleted_at IS NULL
+		  AND NOT EXISTS (
+		    SELECT 1 FROM auth_user_roles ur
+		    JOIN auth_roles r ON r.id = ur.role_id
+		    WHERE ur.user_id = u.id AND r.code IN ('admin', 'superadmin')
+		  )`, emailPattern).Scan(&users).Error
+	return users, err
+}
+
 func (s *Store) AddIdentity(tx *gorm.DB, ident *models.Identity) error {
 	if tx == nil {
 		tx = s.DB

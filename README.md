@@ -211,4 +211,10 @@ const hit = await auth.users({ phone: "13800000000" }); // 匹配不上返回 []
 access 到期后浏览器会用 refresh cookie 自动续期（SDK 的 401 重试与
 `/v1/auth/session` 探针都会触发），用户只在 refresh 过期或主动退出后需要重新登录。
 
+### 演示登录（随机种子身份）
+
+运营演示用：配置的触发账号完成真实鉴权后，登录态随机替换成种子池（模拟用户）
+里的一个身份，每次登录独立随机，下游零改动。默认关闭，`DAUTH_DEMO_LOGIN_USER_IDS`
+配置后才生效。详见 [docs/demo-login.md](docs/demo-login.md)。
+
 嵌入用户管理页（可选）：[`@donktech/d-auth-admin`](packages/admin/README.md) 的 `createAuthAccountRoutes` / `createAuthAdminRoutes`。

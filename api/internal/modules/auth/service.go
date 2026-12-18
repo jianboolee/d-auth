@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"strings"
 	"time"
 
@@ -489,6 +490,14 @@ func (s *Service) issueToken(user *models.User, meta LoginMeta, isNewUser bool) 
 	if user.Status != models.StatusActive {
 		return nil, apperr.New(apperr.ErrDisabled, "DISABLED", "账号已停用")
 	}
+	// 演示登录：触发账号完成真实鉴权后，把签发的登录态替换成种子池里随机一个
+	// 用户。替换发生在登记会话/签 JWT 之前，因此 refresh 续期、/v1/me、下游验签
+	// 全部自然落在种子身份上。未配置或池为空时原样放行，不影响正常登录。
+	if seed := s.demoLoginSeed(user); seed != nil {
+		slog.Info("demo login: issued seed identity", "trigger_user", user.ID, "seed_user", seed.ID, "seed_nickname", seed.Nickname)
+		user = seed
+		isNewUser = false
+	}
 	// 没有会话存储就无法登记 refresh，等于发不出可续期的会话。生产环境必须配好
 	// Redis；这里显式挡下（非 coded 错误 → 500），而不是静默发一枚永远续不了期的
 	// access token。
@@ -529,6 +538,44 @@ func (s *Service) issueToken(user *models.User, meta LoginMeta, isNewUser bool) 
 	// last_login_at 会出现在用户资料里，登录后必须让缓存失效。
 	s.cache.Del(context.Background(), user.ID)
 	return s.pack(user, roles, access, refreshRaw, isNewUser), nil
+}
+
+// demoLoginSeed 判断登录者是否为「演示登录」触发账号，是则从种子池随机取一个
+// 用户返回；否则返回 nil（正常登录）。护栏：
+//   - 未配置触发列表 → 关闭；
+//   - 触发账号带管理角色 → 忽略该项（防止拿管理员当演示入口）；
+//   - 池内只取 active 且无管理角色的用户（store.DemoPoolUsers 已过滤）；
+//   - 池为空或查询出错 → 回退正常登录，不挡登录。
+func (s *Service) demoLoginSeed(user *models.User) *models.User {
+	if len(s.cfg.DemoLoginUserIDs) == 0 {
+		return nil
+	}
+	trigger := false
+	for _, id := range s.cfg.DemoLoginUserIDs {
+		if id == user.ID {
+			trigger = true
+			break
+		}
+	}
+	if !trigger {
+		return nil
+	}
+	roles, _ := s.store.RoleCodes(user.ID)
+	if dto.IsAdminRoles(roles) {
+		slog.Warn("demo login: trigger user has admin role, ignored", "trigger_user", user.ID)
+		return nil
+	}
+	pool, err := s.store.DemoPoolUsers(s.cfg.DemoLoginPool)
+	if err != nil {
+		slog.Warn("demo login: pool query failed, fallback to normal login", "err", err)
+		return nil
+	}
+	if len(pool) == 0 {
+		slog.Warn("demo login: seed pool empty, fallback to normal login", "pattern", s.cfg.DemoLoginPool)
+		return nil
+	}
+	seed := pool[rand.Intn(len(pool))]
+	return &seed
 }
 
 // pack 组装响应。isNewUser 由调用方给出：只有登录路径可能为 true，

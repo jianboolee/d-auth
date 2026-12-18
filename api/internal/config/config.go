@@ -98,6 +98,14 @@ type Config struct {
 	// 与上传时的原图格式无关（原图仍按原格式存放在 OSS）。
 	OSSAvatarSuffix string
 
+	// DemoLoginUserIDs 是「演示登录」的触发账号 ID 列表（逗号分隔）。
+	// 列表中的账号完成真实鉴权后，签发的登录态会被替换成种子池里随机一个
+	// 用户（见 auth.issueToken）。空列表 = 功能关闭（默认）。
+	DemoLoginUserIDs []string
+	// DemoLoginPool 用 SQL LIKE 模式按邮箱身份圈定种子池，例如 seed%@x-rv.com。
+	// 池内只取 active 且无管理角色的用户；为空时回退正常登录。
+	DemoLoginPool string
+
 	// 微信凭据**不在 Config 里**（2026-10-31 迁走）：
 	// 每个 auth_clients 行自带 wechat_app_id / wechat_app_secret_enc，
 	// 由 auth.Service 按 client 读取。这里原来有三个全局字段
@@ -210,6 +218,8 @@ func Load() *Config {
 		OSSCDNBase:               strings.TrimRight(env("DAUTH_OSS_CDN_BASE", "http://localhost:8682/static"), "/"),
 		OSSRootDir:               ossRootDir,
 		OSSAvatarSuffix:          ossAvatarSuffix,
+		DemoLoginUserIDs:         splitCSV(env("DAUTH_DEMO_LOGIN_USER_IDS", "")),
+		DemoLoginPool:            strings.TrimSpace(env("DAUTH_DEMO_LOGIN_POOL", "seed%@x-rv.com")),
 	}
 }
 
