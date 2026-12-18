@@ -115,19 +115,48 @@ func TestUseMockSwitchesOnServiceKey(t *testing.T) {
 func TestOSSAvatarSuffixDefault(t *testing.T) {
 	t.Setenv("DAUTH_OSS_AVATAR_SUFFIX", "")
 
-	want := "?x-oss-process=image/resize,m_fill,w_360,h_360"
+	want := "?x-oss-process=image/resize,m_fill,w_160,h_160/format,webp"
 	if got := config.Load().OSSAvatarSuffix; got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
 }
 
 func TestOSSAvatarSuffixNormalized(t *testing.T) {
-	// 不带 ? 前缀时自动补上。
+	// 不带 ? 前缀时自动补上，并补 format,webp。
 	t.Setenv("DAUTH_OSS_AVATAR_SUFFIX", "x-oss-process=image/resize,w_200")
 
-	want := "?x-oss-process=image/resize,w_200"
+	want := "?x-oss-process=image/resize,w_200/format,webp"
 	if got := config.Load().OSSAvatarSuffix; got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+// 老部署的 .env 里存的是不含 format 的后缀，加载时由代码补 WebP。
+// 这里用历史上真实用过的 360 与 180 作输入，确认旧值也能被补齐。
+func TestOSSAvatarSuffixAddsWebPFormat(t *testing.T) {
+	for _, in := range []string{
+		"?x-oss-process=image/resize,m_fill,w_360,h_360",
+		"x-oss-process=image/resize,m_fill,w_180,h_180",
+	} {
+		t.Setenv("DAUTH_OSS_AVATAR_SUFFIX", in)
+		if got := config.Load().OSSAvatarSuffix; !strings.HasSuffix(got, "/format,webp") {
+			t.Fatalf("input %q: got %q, want /format,webp suffix", in, got)
+		}
+	}
+}
+
+// 显式声明 format 时尊重配置，不重复追加；非 x-oss-process 后缀不碰。
+func TestOSSAvatarSuffixRespectsExplicitFormat(t *testing.T) {
+	cases := map[string]string{
+		"?x-oss-process=image/resize,w_200/format,png":  "?x-oss-process=image/resize,w_200/format,png",
+		"?x-oss-process=image/format,webp/quality,q_80": "?x-oss-process=image/format,webp/quality,q_80",
+		"?v=20260101": "?v=20260101",
+	}
+	for in, want := range cases {
+		t.Setenv("DAUTH_OSS_AVATAR_SUFFIX", in)
+		if got := config.Load().OSSAvatarSuffix; got != want {
+			t.Fatalf("input %q: got %q want %q", in, got, want)
+		}
 	}
 }
 

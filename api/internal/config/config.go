@@ -93,7 +93,9 @@ type Config struct {
 	OSSCDNBase  string
 	// OSSRootDir 是对象键在 bucket 中的根目录，例如 uploads。
 	OSSRootDir string
-	// OSSAvatarSuffix 是头像 URL 末尾统一追加的图片处理后缀，例如阿里云 360x360 正方形裁剪。
+	// OSSAvatarSuffix 是头像 URL 末尾统一追加的图片处理后缀，例如阿里云 160x160
+	// 正方形裁剪并转 WebP。后缀里带 format 时，对外返回的 Content-Type 恒为 WebP，
+	// 与上传时的原图格式无关（原图仍按原格式存放在 OSS）。
 	OSSAvatarSuffix string
 
 	// 微信凭据**不在 Config 里**（2026-10-31 迁走）：
@@ -144,10 +146,16 @@ func Load() *Config {
 	if ossRootDir == "" {
 		ossRootDir = "uploads"
 	}
-	// 头像统一追加的图片处理后缀，默认阿里云 360x360 正方形裁剪。
-	ossAvatarSuffix := strings.TrimSpace(env("DAUTH_OSS_AVATAR_SUFFIX", "?x-oss-process=image/resize,m_fill,w_360,h_360"))
-	if ossAvatarSuffix != "" && !strings.HasPrefix(ossAvatarSuffix, "?") {
-		ossAvatarSuffix = "?" + ossAvatarSuffix
+	// 头像统一追加的图片处理后缀，默认阿里云 160x160 正方形裁剪并转 WebP。
+	ossAvatarSuffix := strings.TrimSpace(env("DAUTH_OSS_AVATAR_SUFFIX", "?x-oss-process=image/resize,m_fill,w_160,h_160"))
+	if ossAvatarSuffix != "" {
+		if !strings.HasPrefix(ossAvatarSuffix, "?") {
+			ossAvatarSuffix = "?" + ossAvatarSuffix
+		}
+		// 无论上传的是什么格式（jpeg/png/webp），对外一律输出 WebP。老部署的
+		// .env 里存的是不含 format 的后缀，在这里统一补齐，改代码即可生效，
+		// 不必逐台改配置。若要输出别的格式，显式写 format,xxx 即可（不覆盖）。
+		ossAvatarSuffix = ensureWebPFormat(ossAvatarSuffix)
 	}
 
 	return &Config{
@@ -233,6 +241,19 @@ func (c *Config) AvatarURL(objectKey string) string {
 		u += c.OSSAvatarSuffix
 	}
 	return u
+}
+
+// ensureWebPFormat 保证阿里云图片处理后缀里带有 /format,webp，让对外头像
+// 恒为 WebP。传入的后缀形如 "?x-oss-process=image/resize,..."。
+//
+// 已显式声明 format 的一律尊重（可能就是要 png/jpeg）；不是 x-oss-process
+// 的自定义后缀（如 CDN 自己的查询参数）不碰，避免拼出无效地址。
+func ensureWebPFormat(suffix string) string {
+	const key = "x-oss-process="
+	if !strings.Contains(suffix, key) || strings.Contains(suffix, "format,") {
+		return suffix
+	}
+	return suffix + "/format,webp"
 }
 
 func firstNonEmpty(vals ...string) string {

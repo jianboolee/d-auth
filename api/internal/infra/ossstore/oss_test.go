@@ -23,7 +23,7 @@ func testCfg(rootDir string) *config.Config {
 		OSSBucket:          "demo-bucket",
 		OSSEndpoint:        "oss-cn-hangzhou.aliyuncs.com",
 		OSSCDNBase:         "https://cdn.example.com/",
-		OSSAvatarSuffix:    "?x-oss-process=image/resize,m_fill,w_360,h_360",
+		OSSAvatarSuffix:    "?x-oss-process=image/resize,m_fill,w_160,h_160",
 		OSSAccessKeyID:     "key-id",
 		OSSAccessKeySecret: "key-secret",
 	}
@@ -44,7 +44,7 @@ func TestSignPutUsesRootDir(t *testing.T) {
 		t.Fatalf("unexpected upload url %q", upload)
 	}
 	// 公开地址统一带图片处理后缀，且 upload_url 不带（PUT 需存原图）。
-	if public != "https://cdn.example.com/"+key+"?x-oss-process=image/resize,m_fill,w_360,h_360" {
+	if public != "https://cdn.example.com/"+key+"?x-oss-process=image/resize,m_fill,w_160,h_160" {
 		t.Fatalf("unexpected public url %q", public)
 	}
 	if strings.Contains(upload, "x-oss-process") {
@@ -57,7 +57,7 @@ func TestPublicURLKeepsFullKey(t *testing.T) {
 	store := ossstore.NewMock(cfg)
 
 	// 允许读取根目录不同的历史对象键，不应被裁剪。
-	want := "https://cdn.example.com/avatars/u/old.png?x-oss-process=image/resize,m_fill,w_360,h_360"
+	want := "https://cdn.example.com/avatars/u/old.png?x-oss-process=image/resize,m_fill,w_160,h_160"
 	if got := store.PublicURL("avatars/u/old.png"); got != want {
 		t.Fatalf("unexpected legacy url %q", got)
 	}
@@ -140,7 +140,7 @@ func TestAliyunSignPutRelaysThroughServer(t *testing.T) {
 		t.Fatalf("unexpected headers %v", headers)
 	}
 	// 公开地址带处理后缀；上传地址不带。
-	if public != "https://cdn.example.com/"+key+"?x-oss-process=image/resize,m_fill,w_360,h_360" {
+	if public != "https://cdn.example.com/"+key+"?x-oss-process=image/resize,m_fill,w_160,h_160" {
 		t.Fatalf("unexpected public url %q", public)
 	}
 	if strings.Contains(public, key) && strings.Contains(upload, "x-oss-process") {
@@ -282,7 +282,7 @@ func TestSaveNestedRootDir(t *testing.T) {
 		t.Fatalf("body = %q", body)
 	}
 	// 公开地址去掉 CDN 前缀后，应等于 / + 完整对象键（静态路由据此定位文件）
-	want := "https://cdn.example.com/" + key + "?x-oss-process=image/resize,m_fill,w_360,h_360"
+	want := "https://cdn.example.com/" + key + "?x-oss-process=image/resize,m_fill,w_160,h_160"
 	if public != want {
 		t.Fatalf("public = %q want %q", public, want)
 	}

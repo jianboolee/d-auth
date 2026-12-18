@@ -57,7 +57,7 @@ func TestFromUserUsesInjectedAvatarBuilder(t *testing.T) {
 		if key == "" {
 			return ""
 		}
-		return "https://cdn.example.com/" + key + "?x-oss-process=image/resize,m_fill,w_360,h_360"
+		return "https://cdn.example.com/" + key + "?x-oss-process=image/resize,m_fill,w_160,h_160"
 	}
 
 	out := dto.FromUser(user, []string{"admin"}, idents, avatar)
@@ -65,7 +65,7 @@ func TestFromUserUsesInjectedAvatarBuilder(t *testing.T) {
 	if gotKey != "uploads/u/a.png" {
 		t.Fatalf("avatar builder got key %q", gotKey)
 	}
-	want := "https://cdn.example.com/uploads/u/a.png?x-oss-process=image/resize,m_fill,w_360,h_360"
+	want := "https://cdn.example.com/uploads/u/a.png?x-oss-process=image/resize,m_fill,w_160,h_160"
 	if out.AvatarURL != want {
 		t.Fatalf("got %q want %q", out.AvatarURL, want)
 	}
@@ -100,7 +100,7 @@ func TestFromUserHasPhoneFalseWithoutPhoneIdentity(t *testing.T) {
 func TestFromUserEmptyAvatarKeyWithRealConfig(t *testing.T) {
 	cfg := &config.Config{
 		OSSCDNBase:      "https://cdn.example.com",
-		OSSAvatarSuffix: "?x-oss-process=image/resize,m_fill,w_360,h_360",
+		OSSAvatarSuffix: "?x-oss-process=image/resize,m_fill,w_160,h_160",
 	}
 	user := &models.User{ID: "u1", Nickname: "x", AvatarKey: ""}
 
