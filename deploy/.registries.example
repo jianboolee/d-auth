@@ -1,0 +1,20 @@
+# 镜像仓库凭据清单模板 —— 复制为 deploy/.registries 后填写（该文件已 gitignore）。
+#
+# 用途：make docker-login / make docker-push 自动登录镜像仓库，
+#       解决本机 docker login 态过期、Docker Desktop credsStore 失效导致的
+#       push/pull denied。支持多个仓库、多套账号，按需用哪行取哪行。
+#
+# 格式：每行  <仓库主机> <用户名> <密码>
+#   - 仓库主机 = REGISTRY 的第一段（如 registry.cn-beijing.aliyuncs.com/xrv/d-auth
+#     的主机是 registry.cn-beijing.aliyuncs.com）
+#   - 密码取第二个空格之后的整段（可含空格）；# 开头为注释
+#   - make docker-login REGISTRY=index.docker.io/xxx 可登录其它仓库
+#
+# ⚠️ 只放本机。不要提交 git，不要同步到服务器 .env.prod——
+#    服务器的 compose env_file 会把键值带进应用容器环境。
+#    服务器拉镜像沿用 root 的 docker login（deploy-prod.sh 也支持可选的
+#    DOCKER_USERNAME/DOCKER_PASSWORD 键，见 .env.prod.example）。
+
+registry.cn-beijing.aliyuncs.com <用户名> <密码>
+# index.docker.io <用户名> <密码>
+# registry.cn-hangzhou.aliyuncs.com <用户名> <密码>

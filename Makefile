@@ -1,5 +1,5 @@
 .PHONY: help install api web migrate up down stop tidy \
-	docker-build docker-release docker-login docker-push docker-run nginx-push \
+	docker-build docker-release docker-login docker-base docker-push docker-run nginx-push \
 	docker-dev docker-dev-down docker-dev-logs docker-dev-build \
 	bare-build bare-deploy bare-check bare-rollback
 
@@ -15,7 +15,9 @@ help:
 	@echo "  make docker-dev     本地开发栈（容器内热重载）前端 :$(WEB_PORT)"
 	@echo "  make docker-build   构建发布镜像"
 	@echo "  make docker-release 构建并推送 $(DOCKER_IMAGE):$(DOCKER_TAG)"
-	@echo "  make docker-push    构建 amd64 并推送 $(REGISTRY):{$(RELEASE_TAG),latest}"
+	@echo "  make docker-login   登录镜像仓库（凭据清单：deploy/.registries，多仓库多账号）"
+	@echo "  make docker-base    基础镜像本地优先，缺失从镜像源按 digest 补"
+	@echo "  make docker-push    构建 amd64 并推送 $(REGISTRY):{$(RELEASE_TAG),latest}（自动登录+补基础镜像）"
 	@echo "  make docker-run     用发布镜像本地试跑 :$(APP_PORT)"
 	@echo "  make nginx-push     推送 deploy/nginx/*.conf 到服务器并 reload nginx"
 	@echo ""
@@ -166,29 +168,49 @@ docker-release:
 	docker build --platform $(DOCKER_PLATFORMS) -t $(DOCKER_IMAGE):$(DOCKER_TAG) .
 	docker push $(DOCKER_IMAGE):$(DOCKER_TAG)
 
-# ACR 登录：从 deploy/.env.prod 提取 DOCKER_USERNAME/DOCKER_PASSWORD（不回显）。
+# 镜像仓库登录：凭据清单 deploy/.registries（gitignored，模板见 .registries.example），
+# 每行「仓库主机 用户名 密码」，支持多仓库多账号；按 REGISTRY 主机名匹配，不回显。
 # 解决本机 docker login 态过期 / Desktop credsStore 失效导致的 push denied。
-# 键缺失时跳过，沿用已有登录态。覆盖：make docker-login ACR_ENV_FILE=...
-ACR_ENV_FILE ?= deploy/.env.prod
+# 登录其它仓库：make docker-login REGISTRY=index.docker.io/xxx
+REGISTRIES_FILE ?= deploy/.registries
 docker-login:
-	@if [ -f "$(ACR_ENV_FILE)" ]; then \
-		u=$$(sed -n 's/^DOCKER_USERNAME=//p' "$(ACR_ENV_FILE)" | head -1); \
-		p=$$(sed -n 's/^DOCKER_PASSWORD=//p' "$(ACR_ENV_FILE)" | head -1); \
-		if [ -n "$$u" ] && [ -n "$$p" ]; then \
-			printf '%s' "$$p" | docker login $$(echo $(REGISTRY) | cut -d/ -f1) --username "$$u" --password-stdin; \
-		else \
-			echo "ℹ️  $(ACR_ENV_FILE) 未配置 DOCKER_USERNAME/DOCKER_PASSWORD，沿用已有登录态"; \
-		fi; \
+	@host=$$(echo $(REGISTRY) | cut -d/ -f1); \
+	if [ ! -f "$(REGISTRIES_FILE)" ]; then \
+		echo "ℹ️  未找到 $(REGISTRIES_FILE)（模板：deploy/.registries.example），沿用已有登录态"; \
 	else \
-		echo "ℹ️  未找到 $(ACR_ENV_FILE)，沿用已有登录态"; \
+		line=$$(grep -E "^$$host[[:space:]]" "$(REGISTRIES_FILE)" | head -1); \
+		if [ -z "$$line" ]; then \
+			echo "ℹ️  $(REGISTRIES_FILE) 无 $$host 的凭据，沿用已有登录态"; \
+		else \
+			echo "$$line" | { read -r h u p; printf '%s' "$$p" | docker login "$$h" --username "$$u" --password-stdin; }; \
+		fi; \
 	fi
+
+# 基础镜像本地优先：Dockerfile 已按 digest 锁定（可复现、离线可用本地缓存）。
+# 本地缺哪个就从 DaoCloud 镜像源按 digest 补哪个（Docker Hub 直连经常超时）。
+# 更新基础镜像版本时：改 Dockerfile 的 tag+digest 与下面三个变量，保持一致。
+DOCKER_MIRROR ?= docker.m.daocloud.io
+BASE_NODE   = node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375b104f4ce695701f0e8cd496400
+BASE_GOLANG = golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59
+BASE_ALPINE = alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+docker-base:
+	@for spec in "$(BASE_NODE)" "$(BASE_GOLANG)" "$(BASE_ALPINE)"; do \
+		if docker image inspect "$$spec" >/dev/null 2>&1; then \
+			echo "✅ 本地已有 $$spec"; \
+		else \
+			repo=$${spec%%@*}; digest=$${spec##*@}; \
+			echo "▶ 本地缺失，从镜像源补 $$spec"; \
+			docker pull "$(DOCKER_MIRROR)/library/$$repo@$$digest" || exit 1; \
+			docker tag "$(DOCKER_MIRROR)/library/$$repo@$$digest" "$$repo"; \
+		fi; \
+	done
 
 # 构建并推送到阿里云私有仓库，同时打 git 版本标签与 latest。
 # 构建阶段在 BUILDPLATFORM 原生跑，Go 交叉编译到 TARGETARCH（见 Dockerfile）。
 # --provenance=false/--sbom=false：ACR 拒收 Buildx 默认 attestation 里的
 # application/vnd.oci.empty.v1+json（unknown manifest class）。
-# 推送前自动 docker-login（见上）。覆盖：make docker-push REGISTRY=... RELEASE_TAG=v1.2.3
-docker-push: docker-login
+# 推送前自动 docker-login + docker-base（见上）。覆盖：make docker-push REGISTRY=... RELEASE_TAG=v1.2.3
+docker-push: docker-login docker-base
 	@echo "推送 $(REGISTRY):$(RELEASE_TAG) 与 :latest ($(DOCKER_PLATFORMS))"
 	docker buildx build --platform $(DOCKER_PLATFORMS) \
 		--provenance=false --sbom=false \

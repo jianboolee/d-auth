@@ -65,6 +65,11 @@ make stop        # 停掉 8680-8682 上的残留进程与 dev 容器栈，不动
 裸机方案完整保留，两种随时可切。生产业务机用外部 Postgres / Redis，见
 `deploy/docker-compose.prod.yml` 与 `deploy/deploy-prod.sh`。
 
+镜像仓库凭据在 **`deploy/.registries`**（gitignored，模板见
+[deploy/.registries.example](deploy/.registries.example)，每行一个仓库，支持多账号）。
+`make docker-push` 自动登录对应仓库；基础镜像 digest 锁定、本地优先，缺失自动从
+镜像源补（`make docker-base`）。
+
 ```bash
 # 构建并推送到阿里云 ACR（:git-describe 与 :latest）
 make docker-push

@@ -13,6 +13,11 @@ make docker-push     # 构建 linux/amd64 并推送 ACR 的 :$(RELEASE_TAG) 与 
 ./deploy-prod.sh     # pull + up -d（或 compose pull && up -d）
 ```
 
+**镜像仓库凭据在 `deploy/.registries`**（gitignored，模板 `deploy/.registries.example`，
+每行「仓库主机 用户名 密码」，支持多仓库多账号）。`make docker-push` 自动登录；
+基础镜像 digest 锁定、本地优先，缺失由 `make docker-base` 从镜像源补。
+凭据只放本机，勿同步服务器（compose env_file 会带进容器环境）。
+
 相关文件：`Dockerfile`、`docker/`、`deploy/docker-compose.prod.yml`、
 `deploy/deploy-prod.sh`、`deploy/.env.prod.example`。
 入口反代模板见 `deploy/nginx/com.x-rv.auth.conf`（入口与应用同机 39.106.1.234，

@@ -12,9 +12,13 @@
 # Go 用 $TARGETARCH 显式交叉编译（CGO_ENABLED=0，纯静态）。
 # 前端产物是架构无关的 JS，在 arm64 上构建与 amd64 完全一致。
 # 只有最后的运行时阶段落到 $TARGETPLATFORM，故 amd64 镜像里只有 apk 那一步走模拟。
+#
+# 基础镜像按 digest 锁定：本地有该 digest 就直接用（Docker Hub 直连经常超时，
+# 锁定后构建可离线走本地缓存）。本地缺失时 make docker-base 会从 DaoCloud
+# 镜像源按 digest 补拉。升级版本时同步改 Makefile 的 BASE_* 变量。
 # ============================================================
 
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375b104f4ce695701f0e8cd496400 AS web
 
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -26,7 +30,7 @@ RUN npm run build -w @donktech/d-auth-sdk
 WORKDIR /src/web
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS api
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS api
 
 # BuildKit 自动注入：本机 linux/arm64 -> 目标 linux/amd64
 ARG TARGETOS
@@ -45,7 +49,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate
 
-FROM alpine:3.21
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 
 RUN apk add --no-cache nginx ca-certificates tzdata wget
 
