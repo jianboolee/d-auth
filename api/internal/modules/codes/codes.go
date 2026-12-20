@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"github.com/jianboolee/d-auth/internal/apperr"
@@ -119,24 +118,68 @@ func (s *Service) Issue(ctx context.Context, in IssueInput) (string, error) {
 	return code, nil
 }
 
+// maxVerifyAttempts 是单枚验证码允许的试错次数。达到后整枚码作废（CODE_LOCKED），
+// 需等冷却后重新发码。与签发限流配合：单目标每小时可试错次数 ≈ 发码上限 × 本值。
+const maxVerifyAttempts = 5
+
+// Verify 校验验证码。整个「读试错数 → 比较 → 递增/删 key」在一条 Lua 里原子完成。
+//
+// 历史教训（2026-12 安全加固 P0-1）：旧实现是 HGetAll → 比较 → HIncrBy 三步，
+// 高并发下所有请求都读到 attempts < 5，全部进入哈希比较——5 次上限实际等于
+// 「一个并发窗口内的请求数」，6 位数字码因此可被大规模爆破。原子化后无论并发
+// 多高，真正参与比较的请求数都不会超过 maxVerifyAttempts。
 func (s *Service) Verify(ctx context.Context, scene, target, code string) error {
 	key := fmt.Sprintf("code:%s:%s", scene, target)
-	data, err := s.rdb.HGetAll(ctx, key).Result()
-	if err != nil || len(data) == 0 {
-		return apperr.New(apperr.ErrInvalidCode, "INVALID_CODE", "验证码不正确或已过期")
+	res, err := verifyScript.Run(ctx, s.rdb, []string{key}, hash(scene, target, code), maxVerifyAttempts).Int()
+	if err != nil {
+		return err
 	}
-	attempts, _ := strconv.Atoi(data["attempts"])
-	if attempts >= 5 {
-		_ = s.rdb.Del(ctx, key).Err()
+	switch res {
+	case verifyOK:
+		return nil
+	case verifyLocked:
 		return apperr.New(apperr.ErrInvalidCode, "CODE_LOCKED", "验证码尝试次数过多")
-	}
-	if data["hash"] != hash(scene, target, code) {
-		_ = s.rdb.HIncrBy(ctx, key, "attempts", 1).Err()
+	default: // verifyMismatch / verifyMissing
 		return apperr.New(apperr.ErrInvalidCode, "INVALID_CODE", "验证码不正确或已过期")
 	}
-	_ = s.rdb.Del(ctx, key).Err()
-	return nil
 }
+
+// verifyScript 的返回值。原子地完成试错计数与哈希比较：
+// 先查试错数（超限删 key），再常量时间比较哈希（成功删 key），失败递增试错数。
+// 哈希比较用逐字节异或累积，不提前短路，避免时序侧信道。
+const (
+	verifyOK       = 0
+	verifyMismatch = 1
+	verifyLocked   = 2
+	verifyMissing  = 3
+)
+
+var verifyScript = redis.NewScript(`
+local data = redis.call('HGETALL', KEYS[1])
+if #data == 0 then return 3 end
+local fields = {}
+for i = 1, #data, 2 do fields[data[i]] = data[i + 1] end
+
+local attempts = tonumber(fields['attempts'] or '0')
+if attempts >= tonumber(ARGV[2]) then
+  redis.call('DEL', KEYS[1])
+  return 2
+end
+
+local stored, given = fields['hash'] or '', ARGV[1]
+local equal = #stored == #given
+local diff = 0
+for i = 1, math.min(#stored, #given) do
+  diff = bit.bor(diff, bit.bxor(string.byte(stored, i), string.byte(given, i)))
+end
+if equal and diff == 0 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+
+redis.call('HINCRBY', KEYS[1], 'attempts', 1)
+return 1
+`)
 
 // rateBucket 是一个固定窗口计数桶：窗口内计数达到 limit 即拒绝。
 // limit 为 1 时等价于「窗口内只能来一次」的冷却。

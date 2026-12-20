@@ -18,6 +18,7 @@ import (
 	"github.com/jianboolee/d-auth/internal/infra/wechat"
 	"github.com/jianboolee/d-auth/internal/modules/admin"
 	"github.com/jianboolee/d-auth/internal/modules/auth"
+	"github.com/jianboolee/d-auth/internal/modules/authguard"
 	"github.com/jianboolee/d-auth/internal/modules/codes"
 	"github.com/jianboolee/d-auth/internal/modules/legal"
 	"github.com/jianboolee/d-auth/internal/modules/profile"
@@ -93,12 +94,24 @@ func New(cfg *config.Config) (*gin.Engine, error) {
 	// refresh token 白名单（会话状态）存 Redis。fail-closed：Redis 不可用时
 	// 登录/续期直接失败，这与 usercache 的 fail-open 不同（那是可选缓存）。
 	sessionStore := sessionstore.New(redis, cfg.JWTRefreshTTL)
+	// 认证端点防爆破（验码/验密侧）：IP 频率限制 + 失败指数封禁 + 目标失败锁定。
+	// 与发码限流（codes）互补；Redis 故障时 fail-open，不挡正常登录。
+	guard := authguard.New(redis, authguard.Options{
+		Login:           authguard.Tier{Name: authguard.TierLogin, PerMinute: cfg.AuthLoginPerIPMinute, PerHour: cfg.AuthLoginPerIPHour},
+		Sensitive:       authguard.Tier{Name: authguard.TierSensitive, PerMinute: cfg.AuthSensitivePerIPMinute, PerHour: cfg.AuthSensitivePerIPHour},
+		Wechat:          authguard.Tier{Name: authguard.TierWechat, PerMinute: cfg.AuthWechatPerIPMinute, PerHour: cfg.AuthWechatPerIPHour},
+		FailLimit:       cfg.AuthFailLimit,
+		BanBase:         cfg.AuthBanBase,
+		BanMax:          cfg.AuthBanMax,
+		TargetFailLimit: cfg.AuthTargetFailLimit,
+		TargetLock:      cfg.AuthTargetLock,
+	})
 	authSvc := auth.New(cfg, st, codeSvc, smsSender, mailSender, jwt, wxResolver, redis, sessionStore, userCache)
 	userSvc := usersvc.New(cfg, st, codeSvc, oss, authSvc, userCache)
 	adminSvc := admin.New(cfg, st, sessionStore, userCache)
 	legalSvc := legal.New(st)
 	profileSvc := profile.New(cfg, st, userCache)
-	return httpx.NewRouter(cfg, authSvc, userSvc, adminSvc, legalSvc, profileSvc), nil
+	return httpx.NewRouter(cfg, authSvc, userSvc, adminSvc, legalSvc, profileSvc, guard), nil
 }
 
 func findMigrations() string {

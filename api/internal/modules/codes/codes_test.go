@@ -2,6 +2,7 @@ package codes
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"sync"
@@ -31,8 +32,20 @@ func newTestService(t *testing.T, opts Options) (*Service, *redis.Client) {
 }
 
 // 每个用例用独立 target，避免相互干扰。
+// runA/runB 是每轮运行的随机段：限流 key TTL 长达 1h，重复跑测试时固定
+// 号码/IP 会撞上上一轮残留的计数，用随机命名空间隔离每轮运行。
+var runA, runB = func() (int, int) {
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	return int(b[0]), int(b[1])
+}()
+
 func target(name string) string {
-	return fmt.Sprintf("1380000%04d", uniqueSuffix(name))
+	return fmt.Sprintf("138%02d%02d%04d", runA%100, runB%100, uniqueSuffix(name))
+}
+
+func testIP(last int) string {
+	return fmt.Sprintf("198.19.%d.%d", runA, (runB+last)%256)
 }
 
 var (
@@ -73,7 +86,7 @@ func TestTargetLimitIsNotBypassableByScene(t *testing.T) {
 	scenes := []string{"login", "bind_phone", "login", "bind_phone", "login"}
 	var blocked int
 	for i, sc := range scenes {
-		err := issue(svc, sc, tgt, "203.0.113.10")
+		err := issue(svc, sc, tgt, testIP(10))
 		if err != nil {
 			blocked++
 			if codeOf(err) != "SEND_LIMIT" {
@@ -96,15 +109,15 @@ func TestCooldownPerTarget(t *testing.T) {
 	svc, _ := newTestService(t, Options{Cooldown: time.Minute, PerTargetHr: 100, PerIPMinute: 1000, PerIPHour: 1000})
 	tgt := target("cooldown")
 
-	if err := issue(svc, "login", tgt, "203.0.113.11"); err != nil {
+	if err := issue(svc, "login", tgt, testIP(11)); err != nil {
 		t.Fatalf("first send should pass, got %v", err)
 	}
-	err := issue(svc, "login", tgt, "203.0.113.11")
+	err := issue(svc, "login", tgt, testIP(11))
 	if codeOf(err) != "SEND_TOO_FAST" {
 		t.Fatalf("second send: got %q, want SEND_TOO_FAST", codeOf(err))
 	}
 	// 换 scene 也一样受冷却约束（冷却也按 target）
-	err = issue(svc, "bind_phone", tgt, "203.0.113.11")
+	err = issue(svc, "bind_phone", tgt, testIP(11))
 	if codeOf(err) != "SEND_TOO_FAST" {
 		t.Fatalf("second send with a different scene: got %q, want SEND_TOO_FAST", codeOf(err))
 	}
@@ -114,7 +127,7 @@ func TestCooldownPerTarget(t *testing.T) {
 func TestPerIPMinuteLimit(t *testing.T) {
 	const perIP = 2
 	svc, _ := newTestService(t, Options{Cooldown: time.Millisecond, PerTargetHr: 100, PerIPMinute: perIP, PerIPHour: 1000})
-	ip := "203.0.113.20"
+	ip := testIP(20)
 
 	for i := 0; i < perIP; i++ {
 		if err := issue(svc, "login", target(fmt.Sprintf("ip-ok-%d", i)), ip); err != nil {
@@ -131,10 +144,10 @@ func TestPerIPMinuteLimit(t *testing.T) {
 func TestDifferentIPsHaveSeparateBudgets(t *testing.T) {
 	svc, _ := newTestService(t, Options{Cooldown: time.Millisecond, PerTargetHr: 100, PerIPMinute: 1, PerIPHour: 1000})
 
-	if err := issue(svc, "login", target("ip-a"), "203.0.113.31"); err != nil {
+	if err := issue(svc, "login", target("ip-a"), testIP(31)); err != nil {
 		t.Fatalf("ip A first send: %v", err)
 	}
-	if err := issue(svc, "login", target("ip-b"), "203.0.113.32"); err != nil {
+	if err := issue(svc, "login", target("ip-b"), testIP(32)); err != nil {
 		t.Fatalf("ip B should have its own budget, got %v", err)
 	}
 }
@@ -164,7 +177,7 @@ func TestConcurrentSendsRespectLimit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := issue(svc, "login", tgt, "203.0.113.40"); err == nil {
+			if err := issue(svc, "login", tgt, testIP(40)); err == nil {
 				mu.Lock()
 				passed++
 				mu.Unlock()
@@ -187,7 +200,7 @@ func TestBlockedSendDoesNotOverwriteExistingCode(t *testing.T) {
 	tgt := target("nooverwrite")
 	ctx := context.Background()
 
-	if err := issue(svc, "login", tgt, "203.0.113.50"); err != nil {
+	if err := issue(svc, "login", tgt, testIP(50)); err != nil {
 		t.Fatalf("first send: %v", err)
 	}
 	key := "code:login:" + tgt
@@ -196,7 +209,7 @@ func TestBlockedSendDoesNotOverwriteExistingCode(t *testing.T) {
 		t.Fatalf("read stored hash: %v", err)
 	}
 
-	if err := issue(svc, "login", tgt, "203.0.113.50"); codeOf(err) != "SEND_LIMIT" {
+	if err := issue(svc, "login", tgt, testIP(50)); codeOf(err) != "SEND_LIMIT" {
 		t.Fatalf("second send should be blocked, got %q", codeOf(err))
 	}
 	after, err := rdb.HGet(ctx, key, "hash").Result()
@@ -214,7 +227,7 @@ func TestVerifyRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	tgt := target("verify")
 
-	code, err := svc.Issue(ctx, IssueInput{Scene: "login", Target: tgt, IP: "203.0.113.60", Channel: "test"})
+	code, err := svc.Issue(ctx, IssueInput{Scene: "login", Target: tgt, IP: testIP(60), Channel: "test"})
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -227,5 +240,84 @@ func TestVerifyRoundTrip(t *testing.T) {
 	// 单次使用
 	if err := svc.Verify(ctx, "login", tgt, code); codeOf(err) != "INVALID_CODE" {
 		t.Fatalf("code should be single-use, got %q", codeOf(err))
+	}
+}
+
+// 试错上限：5 次错误后整枚码作废（CODE_LOCKED），正确码也不再放行。
+func TestVerifyLocksAfterMaxAttempts(t *testing.T) {
+	svc, _ := newTestService(t, Options{Cooldown: time.Millisecond, PerTargetHr: 100, PerIPMinute: 1000, PerIPHour: 1000})
+	ctx := context.Background()
+	tgt := target("verify-lock")
+
+	code, err := svc.Issue(ctx, IssueInput{Scene: "login", Target: tgt, IP: testIP(61), Channel: "test"})
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	for i := 0; i < maxVerifyAttempts; i++ {
+		if got := codeOf(svc.Verify(ctx, "login", tgt, wrong)); got != "INVALID_CODE" {
+			t.Fatalf("wrong attempt %d: got %q, want INVALID_CODE", i+1, got)
+		}
+	}
+	if got := codeOf(svc.Verify(ctx, "login", tgt, wrong)); got != "CODE_LOCKED" {
+		t.Fatalf("attempt after limit: got %q, want CODE_LOCKED", got)
+	}
+	// 码已作废：即使拿正确码来也进不去
+	if err := svc.Verify(ctx, "login", tgt, code); err == nil {
+		t.Fatal("correct code must not verify after the code was locked")
+	}
+}
+
+// 核心回归（安全加固 P0-1）：并发错误试错时，真正参与哈希比较的次数不得超过
+// maxVerifyAttempts。旧实现 HGetAll→比较→HIncrBy 非原子，并发下全部请求都能
+// 读到 attempts < 5，上限被打穿。这里直接观察脚本返回值：1 = 参与了一次比较。
+func TestVerifyAttemptsAreAtomicUnderConcurrency(t *testing.T) {
+	svc, rdb := newTestService(t, Options{Cooldown: time.Millisecond, PerTargetHr: 100, PerIPMinute: 1000, PerIPHour: 1000})
+	ctx := context.Background()
+	tgt := target("verify-concurrent")
+
+	if _, err := svc.Issue(ctx, IssueInput{Scene: "login", Target: tgt, IP: testIP(62), Channel: "test"}); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	key := "code:login:" + tgt
+	wrongHash := hash("login", tgt, "000000")
+
+	const goroutines = 100
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	comparisons, locked := 0, 0
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := verifyScript.Run(ctx, rdb, []string{key}, wrongHash, maxVerifyAttempts).Int()
+			if err != nil {
+				t.Errorf("verify script: %v", err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			switch res {
+			case verifyMismatch:
+				comparisons++
+			case verifyLocked:
+				locked++
+			}
+		}()
+	}
+	wg.Wait()
+
+	if comparisons > maxVerifyAttempts {
+		t.Fatalf("concurrent wrong attempts broke the attempt cap: %d comparisons, cap is %d", comparisons, maxVerifyAttempts)
+	}
+	if locked == 0 {
+		t.Fatal("expected at least one CODE_LOCKED result once the cap was reached")
+	}
+	// 码必须已作废（被锁定时删除），正确码不再放行
+	if n, err := rdb.Exists(ctx, key).Result(); err != nil || n != 0 {
+		t.Fatalf("code key should be deleted after lock, exists=%d err=%v", n, err)
 	}
 }

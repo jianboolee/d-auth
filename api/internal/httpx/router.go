@@ -8,12 +8,13 @@ import (
 	"github.com/jianboolee/d-auth/internal/infra/ossstore"
 	"github.com/jianboolee/d-auth/internal/modules/admin"
 	"github.com/jianboolee/d-auth/internal/modules/auth"
+	"github.com/jianboolee/d-auth/internal/modules/authguard"
 	"github.com/jianboolee/d-auth/internal/modules/legal"
 	"github.com/jianboolee/d-auth/internal/modules/profile"
 	"github.com/jianboolee/d-auth/internal/modules/usersvc"
 )
 
-func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service, adm *admin.Service, legalSvc *legal.Service, profiles *profile.Service) *gin.Engine {
+func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service, adm *admin.Service, legalSvc *legal.Service, profiles *profile.Service, guard *authguard.Guard) *gin.Engine {
 	if cfg.IsDev() {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -32,7 +33,7 @@ func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service
 		slog.Error("登录回跳白名单存在无法解析的通配条目，已忽略（不会放行）", "entries", invalid)
 	}
 
-	h := &Handlers{Cfg: cfg, Auth: authSvc, Users: users, Admin: adm, LegalDocs: legalSvc, Profiles: profiles}
+	h := &Handlers{Cfg: cfg, Auth: authSvc, Users: users, Admin: adm, LegalDocs: legalSvc, Profiles: profiles, Guard: guard}
 
 	r.GET("/health", h.Health)
 	r.GET("/static/*path", StaticUploads(ossstore.DataRoot()))
@@ -71,32 +72,32 @@ func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service
 			authg.POST("/wechat/mini", h.WeChatMini)
 		}
 
-			me := v1.Group("")
-			me.Use(Authenticate(cfg, authSvc), RequireUser())
-			{
-				// 绑定/更换手机号本身不能要求已有手机号，否则新用户无法完成绑定。
-				me.POST("/me/phone/change", h.ChangePhone)
+		me := v1.Group("")
+		me.Use(Authenticate(cfg, authSvc), RequireUser())
+		{
+			// 绑定/更换手机号本身不能要求已有手机号，否则新用户无法完成绑定。
+			me.POST("/me/phone/change", h.ChangePhone)
 
-				// 注销账号同样不要求已绑手机号：手机号已失效、无法绑定的人
-				// 也应该能注销自己的账号（与上面的绑定接口同理）。
-				me.DELETE("/me", h.DeleteAccount)
-				// 注销前的短信验证码：给当前绑定手机号发送，号码由服务端解析。
-				// 未绑定时由服务端返回 NO_PHONE。
-				me.POST("/me/sms/self", h.SendSelfSMS)
+			// 注销账号同样不要求已绑手机号：手机号已失效、无法绑定的人
+			// 也应该能注销自己的账号（与上面的绑定接口同理）。
+			me.DELETE("/me", h.DeleteAccount)
+			// 注销前的短信验证码：给当前绑定手机号发送，号码由服务端解析。
+			// 未绑定时由服务端返回 NO_PHONE。
+			me.POST("/me/sms/self", h.SendSelfSMS)
 
-				// 手机号不再是访问账号接口的硬门槛：密码/邮箱注册的用户
-				// 未绑定手机号也能正常读写资料；注销前的短信验证、绑定等
-				// 场景由各自接口自行处理未绑定的情况。
-				me.GET("/me", h.Me)
-				me.PATCH("/me", h.PatchMe)
-				me.POST("/me/password", h.ChangePassword)
-				me.POST("/me/email/bind", h.BindEmail)
-				me.GET("/me/identities", h.Identities)
-				me.DELETE("/me/identities/:id", h.DeleteIdentity)
-				me.POST("/me/avatar/sign", h.SignAvatar)
-				me.POST("/me/avatar/confirm", h.ConfirmAvatar)
-				me.PUT("/me/avatar/upload", h.UploadAvatar)
-			}
+			// 手机号不再是访问账号接口的硬门槛：密码/邮箱注册的用户
+			// 未绑定手机号也能正常读写资料；注销前的短信验证、绑定等
+			// 场景由各自接口自行处理未绑定的情况。
+			me.GET("/me", h.Me)
+			me.PATCH("/me", h.PatchMe)
+			me.POST("/me/password", h.ChangePassword)
+			me.POST("/me/email/bind", h.BindEmail)
+			me.GET("/me/identities", h.Identities)
+			me.DELETE("/me/identities/:id", h.DeleteIdentity)
+			me.POST("/me/avatar/sign", h.SignAvatar)
+			me.POST("/me/avatar/confirm", h.ConfirmAvatar)
+			me.PUT("/me/avatar/upload", h.UploadAvatar)
+		}
 
 		adminG := v1.Group("/admin")
 		adminG.Use(Authenticate(cfg, authSvc), RequireAdmin())

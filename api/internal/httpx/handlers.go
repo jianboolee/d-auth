@@ -18,6 +18,7 @@ import (
 	"github.com/jianboolee/d-auth/internal/models"
 	"github.com/jianboolee/d-auth/internal/modules/admin"
 	"github.com/jianboolee/d-auth/internal/modules/auth"
+	"github.com/jianboolee/d-auth/internal/modules/authguard"
 	"github.com/jianboolee/d-auth/internal/modules/dto"
 	"github.com/jianboolee/d-auth/internal/modules/legal"
 	"github.com/jianboolee/d-auth/internal/modules/profile"
@@ -35,6 +36,9 @@ type Handlers struct {
 	LegalDocs *legal.Service
 	// Profiles 是缓存优先的用户资料读取，供 /v1/users 与 /v1/internal 共用。
 	Profiles *profile.Service
+	// Guard 是公开认证端点的防爆破防线（IP 限流 / 失败封禁 / 目标锁定）。
+	// 见 modules/authguard；nil 时相关方法安全放行。
+	Guard *authguard.Guard
 }
 
 // 两枚 cookie 分工明确：
@@ -76,6 +80,16 @@ func (h *Handlers) meta(c *gin.Context) auth.LoginMeta {
 	}
 }
 
+// guardAuth 在 credential 校验前做限流/封禁检查，被拦时已写响应并返回 false。
+// 调用方完成 credential 校验后必须调 h.Guard.Report 记录成败（两者都 nil 安全）。
+func (h *Handlers) guardAuth(c *gin.Context, tier, target string) bool {
+	if err := h.Guard.Check(c, c.ClientIP(), target, tier); err != nil {
+		WriteError(c, err)
+		return false
+	}
+	return true
+}
+
 func (h *Handlers) Health(c *gin.Context) {
 	response.OK(c, gin.H{"status": "ok"})
 }
@@ -113,7 +127,11 @@ func (h *Handlers) SMSLogin(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
+	if !h.guardAuth(c, authguard.TierLogin, req.Phone) {
+		return
+	}
 	tokens, err := h.Auth.SMSLogin(c, req.Phone, req.Code, h.meta(c))
+	h.Guard.Report(c, c.ClientIP(), req.Phone, err)
 	if err != nil {
 		WriteError(c, err)
 		return
@@ -151,7 +169,11 @@ func (h *Handlers) EmailRegister(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
+	if !h.guardAuth(c, authguard.TierSensitive, req.Email) {
+		return
+	}
 	tokens, err := h.Auth.EmailRegister(c, req.Email, req.Code, req.Password, req.Nickname, h.meta(c))
+	h.Guard.Report(c, c.ClientIP(), req.Email, err)
 	if err != nil {
 		WriteError(c, err)
 		return
@@ -171,7 +193,11 @@ func (h *Handlers) PasswordLogin(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
+	if !h.guardAuth(c, authguard.TierLogin, req.Identifier) {
+		return
+	}
 	tokens, err := h.Auth.PasswordLogin(c, req.Identifier, req.Password, h.meta(c))
+	h.Guard.Report(c, c.ClientIP(), req.Identifier, err)
 	if err != nil {
 		WriteError(c, err)
 		return
@@ -191,7 +217,11 @@ func (h *Handlers) EmailLogin(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
+	if !h.guardAuth(c, authguard.TierLogin, req.Email) {
+		return
+	}
 	tokens, err := h.Auth.EmailLogin(c, req.Email, req.Password, h.meta(c))
+	h.Guard.Report(c, c.ClientIP(), req.Email, err)
 	if err != nil {
 		WriteError(c, err)
 		return
@@ -223,7 +253,12 @@ func (h *Handlers) ResetPassword(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
-	if err := h.Auth.ResetPassword(c, req.Email, req.Code, req.Password); err != nil {
+	if !h.guardAuth(c, authguard.TierSensitive, req.Email) {
+		return
+	}
+	err := h.Auth.ResetPassword(c, req.Email, req.Code, req.Password)
+	h.Guard.Report(c, c.ClientIP(), req.Email, err)
+	if err != nil {
 		WriteError(c, err)
 		return
 	}
@@ -285,7 +320,15 @@ func (h *Handlers) WeChatMini(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
+	// 这个小程序端点此前完全没有限流（authguard 只接在短信/密码登录上），
+	// 被外部当成注册接口刷过。target 传空：这里没有"猜某个账号"的概念，
+	// 只按 IP 限频。失败（WECHAT_FAILED / 未配置）不计入失败封禁，
+	// 因为 authFailureCode 只认验证码/密码类错误。
+	if !h.guardAuth(c, authguard.TierWechat, "") {
+		return
+	}
 	tokens, err := h.Auth.WeChatMini(c, req.ClientKey, req.Code, h.meta(c))
+	h.Guard.Report(c, c.ClientIP(), "", err)
 	if err != nil {
 		WriteError(c, err)
 		return

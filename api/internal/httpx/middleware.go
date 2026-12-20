@@ -260,7 +260,7 @@ func WriteError(c *gin.Context, err error) {
 			status = http.StatusNotFound
 		case code == "PHONE_TAKEN" || code == "EMAIL_TAKEN" || code == "CLIENT_TAKEN" || code == "ROLE_TAKEN":
 			status = http.StatusConflict
-		case code == "SEND_TOO_FAST" || code == "SEND_LIMIT":
+		case code == "SEND_TOO_FAST" || code == "SEND_LIMIT" || code == "AUTH_TOO_MANY" || code == "AUTH_LOCKED":
 			status = http.StatusTooManyRequests
 		case code == "DISABLED":
 			status = http.StatusForbidden

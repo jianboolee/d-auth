@@ -356,7 +356,30 @@ func wxImplName(c wechat.Client) string {
 //
 // 现在微信登录只剩**小程序登录**一条路径（WeChatMini），凭据按 client 从库里读。
 
+// maxMiniCodeLen 限制 jsCode 长度。真实微信 jsCode 约 32 字符，128 已很宽松；
+// Mock 会把它拼进 openid 存库，不设上限等于允许往 identifier 里写任意长串。
+const maxMiniCodeLen = 128
+
+// mockWechatAllowed 判断「凭据不全时能否降级到 Mock 微信客户端」。
+// dev 环境默认允许（本地调试小程序登录）；其它环境必须显式开启
+// DAUTH_WECHAT_MOCK=true —— 否则生产上任何没配凭据的 client 都成了一个
+// 「传个字符串就建号」的公开注册接口。
+func (s *Service) mockWechatAllowed() bool {
+	return s.cfg.IsDev() || s.cfg.WechatMock
+}
+
 func (s *Service) WeChatMini(ctx context.Context, clientKey, jsCode string, meta LoginMeta) (*dto.TokenResult, error) {
+	clientKey = strings.TrimSpace(clientKey)
+	if clientKey == "" {
+		return nil, apperr.New(apperr.ErrInvalidArgument, "UNKNOWN_CLIENT", "未知应用")
+	}
+	// jsCode 是微信一次性的临时登录凭证（真实值长约 32 字符）。Mock 会把它
+	// 原样拼进 openid，所以**必须先校验**：空串曾经能建出 identifier='mock-open-'
+	// 的账号，超长串则可以直接把垃圾数据塞进 auth_identities.identifier。
+	jsCode = strings.TrimSpace(jsCode)
+	if jsCode == "" || len(jsCode) > maxMiniCodeLen {
+		return nil, apperr.New(apperr.ErrInvalidArgument, "INVALID_CODE", "小程序登录凭证不正确")
+	}
 	cl, err := s.store.ClientByKey(clientKey)
 	if err != nil {
 		return nil, apperr.New(apperr.ErrInvalidArgument, "UNKNOWN_CLIENT", "未知应用")
@@ -365,29 +388,38 @@ func (s *Service) WeChatMini(ctx context.Context, clientKey, jsCode string, meta
 	if err != nil {
 		return nil, err
 	}
+	// 凭据不全（appID 或 secret 缺一个）只能走 Mock，而 Mock 会把调用方随手传的
+	// code 当成 openid 建号 —— 等于一个不需要任何验证的公开注册接口。所以：
+	//   dev 环境（本地调试小程序登录）默认允许降级；
+	//   生产默认拒绝，必须显式 DAUTH_WECHAT_MOCK=true 才降级（小程序还没申请
+	//   凭据、又要先跑通登录链路的过渡期）。
+	// 2026-12-19 的垃圾账号就是生产上悄悄降级 Mock 造出来的，见
+	// docs/security-hardening.md。
+	hasCredentials := cl.WechatAppID != "" && secretPlain != ""
+	if !hasCredentials && !s.mockWechatAllowed() {
+		slog.Warn("wechat mini login rejected: credentials not configured",
+			"client", clientKey, "has_appid", cl.WechatAppID != "")
+		return nil, apperr.New(apperr.ErrInvalidArgument, "WECHAT_NOT_CONFIGURED", "该应用未开通小程序登录")
+	}
 	// 按这个 client 的凭据选实现（2026-10-31 统一到数据库后）：
 	//   配了 appID + secret → 真实微信
-	//   没配              → Mock（本地开发、测试、尚未申请凭据的部署）
-	//
-	// 原来这里有一道 `if !IsDev() && 凭据为空 → WECHAT_NOT_CONFIGURED` 的早退。
-	// 它现在与「按 client 判断」冲突：Mock 已经是**每个 client 的降级路径**，
-	// 不再是"全局部署模式"，所以没配凭据不该报错，该降级。
-	// 这也修掉了一个生产问题：生产 APP_ENV=production、而 mp_dcamp 没配凭据，
-	// 旧逻辑会直接 400，登录整条路径不可用。
+	//   没配              → Mock（仅 dev / 显式开启时，见上面的闸门）
 	wx := s.wxResolver.For(cl.WechatAppID, secretPlain)
-	// 走 Mock 时给 secret 一个非空占位：Mock 不看它，但空串会让日志里的调用
-	// 看起来像配置错误。真实微信那条路上 secret 一定非空（For 的判断条件）。
-	if secretPlain == "" {
-		secretPlain = "mock"
-	}
 	// 一行诊断日志：排查"为什么登录走了真实微信/为什么报 WECHAT_FAILED"时，
 	// 光看代码看不出这个 client 到底配没配凭据（凭据在库里、且 secret 是加密的）。
 	// 只打"有没有配"与选中的实现，不打凭据本身。
+	// 注意 has_secret 必须用补齐占位之前的真实值：以前这里先给空 secret 填了
+	// "mock"，日志恒为 has_secret=true，反而掩盖了"没配凭据"这个关键事实。
 	slog.Info("wechat mini login",
 		"client", clientKey,
 		"has_appid", cl.WechatAppID != "",
 		"has_secret", secretPlain != "",
 		"impl", wxImplName(wx))
+	// 走 Mock 时给 secret 一个非空占位：Mock 不看它，但空串会让日志里的调用
+	// 看起来像配置错误。真实微信那条路上 secret 一定非空。
+	if secretPlain == "" {
+		secretPlain = "mock"
+	}
 	info, err := wx.MiniCode2Session(ctx, cl.WechatAppID, secretPlain, jsCode)
 	if err != nil {
 		// 原始错误一定要进日志：微信那边返回什么（invalid code / invalid appid /

@@ -62,6 +62,23 @@ type Config struct {
 	CodePerTargetHr int
 	CodePerIPMinute int
 	CodePerIPHour   int
+	// 认证端点（验码/验密侧）防线，见 modules/authguard。与上面的发码限流互补：
+	// 发码限流防短信轰炸，这里防爆破——IP 请求频率、失败指数封禁、目标失败锁定。
+	// BFF 代理会让 IP 塌缩成子系统出口 IP，阈值按真实流量调（gosdk README 有述）。
+	AuthLoginPerIPMinute     int
+	AuthLoginPerIPHour       int
+	AuthSensitivePerIPMinute int
+	AuthSensitivePerIPHour   int
+	// 微信小程序登录（/v1/auth/wechat/mini）单独一档：小程序端是「一次登录一个
+	// code」，正常用户频率比密码登录还低，但共享出口（企业网 NAT）下整栋楼会
+	// 塌缩成一个 IP，所以配额比 login 档略宽。
+	AuthWechatPerIPMinute int
+	AuthWechatPerIPHour   int
+	AuthFailLimit         int
+	AuthBanBase           time.Duration
+	AuthBanMax            time.Duration
+	AuthTargetFailLimit   int
+	AuthTargetLock        time.Duration
 	// TrustedProxies 是可信代理地址，决定 gin 是否采信 X-Forwarded-For。
 	// 只有来自这些地址的请求，ClientIP() 才会取 XFF，否则用直连地址——
 	// 配错会让所有请求塌缩成同一个 IP，IP 限流会误封所有人。
@@ -69,6 +86,14 @@ type Config struct {
 	// MasterKey 用于加密数据库中保存的各应用微信 AppSecret（AES-256-GCM，密钥为 SHA256(MasterKey)）。
 	// 上线后不应更改，否则已加密的 AppSecret 将无法解密。
 	MasterKey string
+	// WechatMock 允许「未配置微信凭据的 client」降级到 Mock 微信客户端。
+	// 默认只有 dev 环境允许（IsDev()）；生产要显式打开 DAUTH_WECHAT_MOCK=true。
+	//
+	// 为什么默认在生产关掉：Mock 会把调用方随手传的 jsCode 直接当成 openid
+	// （`mock-open-<code>`）落库建号，等于给所有「没配微信凭据的 client」
+	// 开了一个不需要任何验证的公开注册接口。2026-12-19 生产就被这样刷了
+	// 44 个账号（控制台/笔记/参数配置这三个 web client 都没配微信凭据）。
+	WechatMock bool
 
 	// 通用密钥，作为下列各服务未单独配置时的兜底。
 	AliyunAccessKeyID     string
@@ -196,8 +221,20 @@ func Load() *Config {
 		CodePerTargetHr:          envInt("DAUTH_CODE_PER_TARGET_HOUR", 10),
 		CodePerIPMinute:          envInt("DAUTH_CODE_PER_IP_MINUTE", 10),
 		CodePerIPHour:            envInt("DAUTH_CODE_PER_IP_HOUR", 100),
+		AuthLoginPerIPMinute:     envInt("DAUTH_AUTH_LOGIN_PER_IP_MINUTE", 10),
+		AuthLoginPerIPHour:       envInt("DAUTH_AUTH_LOGIN_PER_IP_HOUR", 60),
+		AuthSensitivePerIPMinute: envInt("DAUTH_AUTH_SENSITIVE_PER_IP_MINUTE", 5),
+		AuthSensitivePerIPHour:   envInt("DAUTH_AUTH_SENSITIVE_PER_IP_HOUR", 30),
+		AuthWechatPerIPMinute:    envInt("DAUTH_AUTH_WECHAT_PER_IP_MINUTE", 30),
+		AuthWechatPerIPHour:      envInt("DAUTH_AUTH_WECHAT_PER_IP_HOUR", 300),
+		AuthFailLimit:            envInt("DAUTH_AUTH_FAIL_LIMIT", 10),
+		AuthBanBase:              envDuration("DAUTH_AUTH_BAN_BASE", 15*time.Minute),
+		AuthBanMax:               envDuration("DAUTH_AUTH_BAN_MAX", 6*time.Hour),
+		AuthTargetFailLimit:      envInt("DAUTH_AUTH_TARGET_FAIL_LIMIT", 10),
+		AuthTargetLock:           envDuration("DAUTH_AUTH_TARGET_LOCK", time.Hour),
 		TrustedProxies:           splitCSV(env("DAUTH_TRUSTED_PROXIES", "127.0.0.1,::1")),
 		MasterKey:                env("DAUTH_MASTER_KEY", "dev-master-key-change-me-32b!!!!!!!!"),
+		WechatMock:               envBool("DAUTH_WECHAT_MOCK", false),
 		AliyunAccessKeyID:        aliyunKeyID,
 		AliyunAccessKeySecret:    aliyunKeySecret,
 		AliyunSMSAccessKeyID:     smsKeyID,

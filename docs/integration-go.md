@@ -456,6 +456,7 @@ d-auth 用这条 client 的小程序凭证换 openid；会话归属到该 client
 | 404 | `NOT_FOUND` | 用户不存在 |
 | 409 | `PHONE_TAKEN` / `EMAIL_TAKEN` | 手机号 / 邮箱已被占用 |
 | 429 | `SEND_TOO_FAST` / `SEND_LIMIT` | 验证码发送限流 |
+| 429 | `AUTH_TOO_MANY` / `AUTH_LOCKED` | 认证端点限流 / 失败封禁（见 docs/security-hardening.md） |
 
 `/v1/users` 按手机号/邮箱匹配不上时返回 `200` + `{items: [], total: 0}`，**不是 404** —— 用它判断「注册过没有」时读数组长度。
 
@@ -474,4 +475,6 @@ d-auth 用这条 client 的小程序凭证换 openid；会话归属到该 client
    10/分钟、100/小时**（`DAUTH_CODE_PER_IP_MINUTE` / `DAUTH_CODE_PER_IP_HOUR`）。子系统后端代理
    **全部用户**的验证码发送时，全体共用一个 IP 桶，必然触发。需把子系统后端加入 d-auth 的
    `DAUTH_TRUSTED_PROXIES` 并**转发真实设备 IP**（`X-Forwarded-For`），否则要么误伤所有人、要么防线失效。
-   每用户限流（10/小时、60s 冷静期）不受影响。
+   每用户限流（10/小时、60s 冷静期）不受影响。**登录/注册/重置密码端点同样有 IP 频率限制与
+   失败封禁**（authguard，`DAUTH_AUTH_*`），BFF 代理这些端点时同理；共享出口场景把
+   `DAUTH_AUTH_FAIL_LIMIT` 等阈值按真实流量调大（任一次成功登录会清零该 IP 的失败计数）。

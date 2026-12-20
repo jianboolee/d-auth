@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,18 +123,14 @@ func makeMiniClient(t *testing.T, svc *Service, st *store.Store, appID, appSecre
 	return cl
 }
 
-// 非 dev 环境下凭据缺失要明确报「未配置」，而不是把空 appid 打到微信再报
-// 一句笼统的「小程序登录失败」——那样分不清是配置问题还是微信侧报错。
-// 凭据缺失时**降级到 Mock**，不报错（2026-10-31 改）。
+// 生产环境凭据缺失必须拒绝（不许降级 Mock）。
 //
-// 语义变了：原来这里是「非 dev 环境 + 凭据缺失 → WECHAT_NOT_CONFIGURED」。
-// 凭据搬进 auth_clients 之后，Mock 变成**每个 client 的降级路径**而不是
-// "全局部署模式"，所以没配凭据就该降级。
-//
-// 这个改动修掉了一个真实的生产故障：生产 APP_ENV=production、而 mp_dcamp
-// 没配凭据，旧逻辑直接 400，整条小程序登录路径不可用。
-func TestWeChatMiniFallsBackToMockWhenCredentialsMissing(t *testing.T) {
-	// 关键：用 production 环境跑 —— 这正是线上配置。
+// 历史：2026-10-31 为了让「mp_dcamp 还没配凭据」的生产环境能登录，把这条路径
+// 改成无条件降级 Mock。结果 2026-12-19 有人在生产用 web_console / web_dnote /
+// web_specs 这三个没配微信凭据的 client 调 /v1/auth/wechat/mini，用随手编的
+// code 刷出了 44 个 mock-open-* 账号 —— 这条路径等于一个公开注册接口。
+// 现在生产默认拒绝，只有显式 DAUTH_WECHAT_MOCK=true 才降级。
+func TestWeChatMiniRejectsMockInProduction(t *testing.T) {
 	svc, st := newWechatTestService(t, "production")
 
 	cases := []struct {
@@ -149,18 +146,39 @@ func TestWeChatMiniFallsBackToMockWhenCredentialsMissing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cl := makeMiniClient(t, svc, st, tc.appID, tc.appSecret)
 			_, err := svc.WeChatMini(context.Background(), cl.ClientKey, "js-code", LoginMeta{})
-			// 凭据不全 → Mock 返回身份 → 走到 issueToken。
-			// sessions 为 nil 时会在那里报错（本用例不需要 Redis），
-			// 但**绝不能**是 WECHAT_NOT_CONFIGURED —— 那说明还在走旧逻辑。
-			if code := wechatCodeOf(err); code == "WECHAT_NOT_CONFIGURED" {
-				t.Fatalf("凭据缺失应降级到 Mock，不该报 WECHAT_NOT_CONFIGURED (err=%v)", err)
+			if code := wechatCodeOf(err); code != "WECHAT_NOT_CONFIGURED" {
+				t.Fatalf("production without credentials must refuse, got %q (err=%v)", code, err)
 			}
 		})
 	}
 }
 
-// dev 环境同样降级（这条行为没变，但原因变了：
-// 不再依赖 IsDev 判断，而是统一按 client 凭据说话）。
+// 显式打开 DAUTH_WECHAT_MOCK 时，生产仍可降级到 Mock（小程序还没申请凭据、
+// 但要先跑通登录链路的过渡期）。这条开关必须是有意为之，不能是默认行为。
+func TestWeChatMiniAllowsMockInProductionWhenEnabled(t *testing.T) {
+	svc, st := newWechatTestService(t, "production")
+	svc.cfg.WechatMock = true
+	cl := makeMiniClient(t, svc, st, "", "")
+
+	_, err := svc.WeChatMini(context.Background(), cl.ClientKey, "js-code", LoginMeta{})
+	if code := wechatCodeOf(err); code == "WECHAT_NOT_CONFIGURED" {
+		t.Fatalf("DAUTH_WECHAT_MOCK=true should allow the mock fallback (err=%v)", err)
+	}
+}
+
+// code 必须非空且不超长：Mock 会把它当 openid 落库，空串曾经建出
+// identifier='mock-open-' 的账号。
+func TestWeChatMiniRejectsInvalidCode(t *testing.T) {
+	svc, _ := newWechatTestService(t, "dev")
+	for _, code := range []string{"", "   ", strings.Repeat("x", 129)} {
+		_, err := svc.WeChatMini(context.Background(), "any-client", code, LoginMeta{})
+		if got := wechatCodeOf(err); got != "INVALID_CODE" {
+			t.Fatalf("code %q: want INVALID_CODE, got %q (err=%v)", code, got, err)
+		}
+	}
+}
+
+// dev 环境默认允许降级到 Mock —— 本地小程序登录调试依赖它。
 func TestWeChatMiniAllowsMissingCredentialsInDev(t *testing.T) {
 	svc, st := newWechatTestService(t, "dev")
 	cl := makeMiniClient(t, svc, st, "", "")
