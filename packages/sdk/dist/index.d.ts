@@ -68,10 +68,19 @@ export type Envelope<T> = {
  */
 export type CaptchaConfig = {
     enabled: boolean;
+    /** 分通道生效值（总开关 && 通道开关）；旧服务端无此字段时按 enabled 兜底 */
+    email_enabled?: boolean;
+    sms_enabled?: boolean;
     scene_id?: string;
     /** 验证码实例身份标（控制台概览页），前端 SDK 初始化必需 */
     prefix?: string;
     region?: string;
+};
+/** 自助入口开关（GET /v1/auth/features），前端据此隐藏注册/忘记密码入口 */
+export type AuthFeatures = {
+    email_register: boolean;
+    password_reset: boolean;
+    sms_auto_register: boolean;
 };
 export declare const DAUTH_API_PREFIX = "/v1";
 export declare const DAUTH_JWKS_PATH = "/v1/.well-known/jwks.json";
@@ -98,6 +107,8 @@ export declare class DAuthClient {
     private request;
     /** 人机验证配置探针（公开接口）。发码前先问一次，enabled 时才初始化验证码 SDK。 */
     getCaptchaConfig(): Promise<CaptchaConfig>;
+    /** 自助入口开关探针（公开接口）：注册/密码重置/短信自动建号是否开放。 */
+    getAuthFeatures(): Promise<AuthFeatures>;
     /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
     sendSms(phone: string, scene?: string, captchaToken?: string): Promise<{
         ok: boolean;

@@ -254,7 +254,7 @@ func WriteError(c *gin.Context, err error) {
 			if code == "INVALID_CODE" || code == "CODE_LOCKED" {
 				status = http.StatusBadRequest
 			}
-		case code == "FORBIDDEN" || code == "CSRF":
+		case code == "FORBIDDEN" || code == "CSRF" || code == "REGISTRATION_DISABLED" || code == "PASSWORD_RESET_DISABLED":
 			status = http.StatusForbidden
 		case code == "NOT_FOUND" || code == "QR_EXPIRED":
 			status = http.StatusNotFound

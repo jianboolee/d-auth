@@ -68,10 +68,24 @@ type Config struct {
 	SMSGlobalDay    int
 	EmailGlobalHour int
 	EmailGlobalDay  int
+	// 自助入口关停开关（2026-12-20 批量注册止血，docs/self-service-switches.md）。
+	// 默认全开；生产遇批量注册/轰炸时在 env 设 false 即 API 级关停（前端入口同步隐藏）。
+	// EmailRegisterEnabled 关 /email/register 与 send-code scene=register；
+	// PasswordResetEnabled 关 /password/forgot、/password/reset 与 send-code scene=reset_password；
+	// SMSAutoRegisterEnabled 关短信登录的自动建号（未注册手机号返回 INVALID_CREDENTIALS）。
+	EmailRegisterEnabled   bool
+	PasswordResetEnabled   bool
+	SMSAutoRegisterEnabled bool
+	// EmailBlockedDomains 在内置一次性邮箱域名清单之外追加的黑名单（逗号分隔）。
+	EmailBlockedDomains []string
 	// CaptchaEnabled 是发码端点人机验证（阿里云验证码 2.0）的总开关，默认关。
 	// 开启后 /sms/send、/email/send-code、/password/forgot 必须携带有效
 	// captcha_token；关闭时行为与从前完全一致。随时可开关（重启生效）。
 	CaptchaEnabled bool
+	// 分通道开关：默认继承总开关。生产可「总开关开 + 短信通道关」，
+	// 先保护 web 邮箱通道，不碰小程序 BFF（gosdk 尚未透传 token）。
+	CaptchaEmailEnabled bool
+	CaptchaSmsEnabled   bool
 	// CaptchaSceneID 是验证码控制台创建的场景 ID，服务端校验时显式传入防篡改。
 	CaptchaSceneID string
 	// CaptchaPrefix 是验证码实例的身份标（控制台概览页），前端 SDK 初始化必需。
@@ -249,7 +263,13 @@ func Load() *Config {
 		SMSGlobalDay:             envInt("DAUTH_SMS_GLOBAL_DAY", 5000),
 		EmailGlobalHour:          envInt("DAUTH_EMAIL_GLOBAL_HOUR", 500),
 		EmailGlobalDay:           envInt("DAUTH_EMAIL_GLOBAL_DAY", 5000),
+		EmailRegisterEnabled:   envBool("DAUTH_EMAIL_REGISTER_ENABLED", true),
+		PasswordResetEnabled:   envBool("DAUTH_PASSWORD_RESET_ENABLED", true),
+		SMSAutoRegisterEnabled: envBool("DAUTH_SMS_AUTO_REGISTER_ENABLED", true),
+		EmailBlockedDomains:    splitCSV(env("DAUTH_EMAIL_BLOCKED_DOMAINS", "")),
 		CaptchaEnabled:           envBool("DAUTH_CAPTCHA_ENABLED", false),
+		CaptchaEmailEnabled:      envBool("DAUTH_CAPTCHA_EMAIL_ENABLED", envBool("DAUTH_CAPTCHA_ENABLED", false)),
+		CaptchaSmsEnabled:        envBool("DAUTH_CAPTCHA_SMS_ENABLED", envBool("DAUTH_CAPTCHA_ENABLED", false)),
 		CaptchaSceneID:           strings.TrimSpace(env("DAUTH_CAPTCHA_SCENE_ID", "")),
 		CaptchaPrefix:            strings.TrimSpace(env("DAUTH_CAPTCHA_PREFIX", "")),
 		CaptchaFailOpen:          envBool("DAUTH_CAPTCHA_FAIL_OPEN", false),

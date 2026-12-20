@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jianboolee/d-auth/internal/apperr"
 	"github.com/jianboolee/d-auth/internal/config"
 	"github.com/jianboolee/d-auth/internal/idgen"
 	"github.com/jianboolee/d-auth/internal/infra/database"
@@ -58,6 +59,10 @@ func newLoginTestService(t *testing.T) (*Service, *codes.Service) {
 		JWTAlg:        tokens.AlgHS256,
 		JWTAccessTTL:  15 * time.Minute,
 		JWTRefreshTTL: time.Hour,
+		// 测试默认走「自动建号开启」的生产默认形态；关停路径单独有用例覆盖。
+		SMSAutoRegisterEnabled: true,
+		EmailRegisterEnabled:   true,
+		PasswordResetEnabled:   true,
 	}
 	jwtMgr, err := tokens.NewManager(tokens.Options{
 		Issuer: cfg.JWTIssuer, Alg: cfg.JWTAlg, Secret: cfg.JWTSecret,
@@ -71,13 +76,13 @@ func newLoginTestService(t *testing.T) (*Service, *codes.Service) {
 	// 默认 60s 冷却会直接把第二次签发挡掉。
 	codeSvc := codes.New(rdb, codes.Options{Cooldown: time.Millisecond})
 	svc := &Service{
-		cfg:      cfg,
-		store:    st,
-		codes:    codeSvc,
-		jwt:      jwtMgr,
+		cfg:        cfg,
+		store:      st,
+		codes:      codeSvc,
+		jwt:        jwtMgr,
 		wxResolver: wechat.NewFixedResolver(&mockMini{}),
-		rdb:      rdb,
-		sessions: sessionstore.New(rdb, cfg.JWTRefreshTTL),
+		rdb:        rdb,
+		sessions:   sessionstore.New(rdb, cfg.JWTRefreshTTL),
 		// cache 留空：Cache 的 nil 接收者全程降级为「不命中」，测试不关心缓存。
 	}
 	return svc, codeSvc
@@ -283,5 +288,46 @@ func TestPasswordLoginAndRefreshNeverNew(t *testing.T) {
 	}
 	if refreshed.IsNewUser {
 		t.Fatal("refresh must not report is_new_user=true")
+	}
+}
+
+// 自动建号关停（DAUTH_SMS_AUTO_REGISTER_ENABLED=false）：未注册手机号验码后
+// 返回 INVALID_CREDENTIALS 且不建号；已注册手机号正常登录。
+func TestSMSLoginAutoRegisterDisabled(t *testing.T) {
+	svc, codeSvc := newLoginTestService(t)
+	svc.cfg.SMSAutoRegisterEnabled = false
+	ctx := context.Background()
+
+	phone := "+8613977770001"
+	code, err := codeSvc.Issue(ctx, codes.IssueInput{Scene: "login", Target: phone, Channel: "sms"})
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	_, err = svc.SMSLogin(ctx, phone, code, LoginMeta{})
+	if code, _, _ := apperr.CodeOf(err); code != "INVALID_CREDENTIALS" {
+		t.Fatalf("unregistered phone with auto-register off: want INVALID_CREDENTIALS, got %v", err)
+	}
+	if _, ferr := svc.store.FindIdentity(models.IdentityPhone, phone); ferr == nil {
+		t.Fatal("must not create user when auto-register disabled")
+	}
+
+	// 已注册手机号不受影响：先开着自动建号建一个，再关掉验证登录。
+	svc.cfg.SMSAutoRegisterEnabled = true
+	phone2 := "+8613977770002"
+	code2, err := codeSvc.Issue(ctx, codes.IssueInput{Scene: "login", Target: phone2, Channel: "sms"})
+	if err != nil {
+		t.Fatalf("issue2: %v", err)
+	}
+	if _, err := svc.SMSLogin(ctx, phone2, code2, LoginMeta{}); err != nil {
+		t.Fatalf("create via auto-register: %v", err)
+	}
+	svc.cfg.SMSAutoRegisterEnabled = false
+	code3, err := codeSvc.Issue(ctx, codes.IssueInput{Scene: "login", Target: phone2, Channel: "sms"})
+	if err != nil {
+		t.Fatalf("issue3: %v", err)
+	}
+	res, err := svc.SMSLogin(ctx, phone2, code3, LoginMeta{})
+	if err != nil || res.IsNewUser {
+		t.Fatalf("registered phone login with auto-register off: res=%+v err=%v", res, err)
 	}
 }

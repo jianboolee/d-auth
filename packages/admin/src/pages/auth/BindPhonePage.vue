@@ -58,7 +58,7 @@ function startCountdown(seconds = 60) {
 onUnmounted(clearCountdown);
 
 // 人机验证：服务端开关开启时 SDK 接管发送按钮，关闭时走原 @click 直发。
-const captcha = useCaptcha(client);
+const captcha = useCaptcha(client, "sms");
 const captchaEnabled = captcha.enabled;
 
 async function bizSend(captchaVerifyParam: string): Promise<boolean> {

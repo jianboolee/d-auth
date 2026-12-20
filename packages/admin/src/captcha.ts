@@ -42,7 +42,9 @@ function loadSdk(): Promise<void> {
   return sdkPromise;
 }
 
-export function useCaptcha(client: DAuthClient) {
+export type CaptchaChannel = "sms" | "email" | "any";
+
+export function useCaptcha(client: DAuthClient, channel: CaptchaChannel = "any") {
   const enabled = ref(false);
   let sceneId = "";
   let prefix = "";
@@ -54,7 +56,11 @@ export function useCaptcha(client: DAuthClient) {
     configLoaded = true;
     try {
       const cfg = await client.getCaptchaConfig();
-      enabled.value = !!cfg.enabled;
+      // 分通道生效值；旧服务端无字段时回退总开关。
+      const emailOn = cfg.email_enabled ?? cfg.enabled;
+      const smsOn = cfg.sms_enabled ?? cfg.enabled;
+      enabled.value =
+        channel === "sms" ? !!smsOn : channel === "email" ? !!emailOn : !!(emailOn || smsOn);
       sceneId = cfg.scene_id ?? "";
       prefix = cfg.prefix ?? "";
       region = cfg.region ?? "cn";

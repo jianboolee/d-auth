@@ -6,6 +6,7 @@ import { useAdminClient } from "../../client";
 import { useAuthPaths } from "../../paths";
 import { errMessage } from "../../labels";
 import { useCaptcha } from "../../captcha";
+import { useAuthFeatures } from "../../features";
 import AuthShell from "./AuthShell.vue";
 
 const router = useRouter();
@@ -25,8 +26,10 @@ function goLogin() {
 }
 
 // 人机验证：服务端开关开启时 SDK 接管发送按钮，关闭时走原 @click 直发。
-const captcha = useCaptcha(client);
+const captcha = useCaptcha(client, "email");
 const captchaEnabled = captcha.enabled;
+// 密码重置入口关停时整页提示（后端 API 同样 403）。
+const { features, load: loadFeatures } = useAuthFeatures(client);
 
 async function bizSend(captchaVerifyParam: string): Promise<boolean> {
   sending.value = true;
@@ -47,6 +50,8 @@ async function send() {
 }
 
 onMounted(async () => {
+  await loadFeatures();
+  if (!features.value.password_reset) return;
   await captcha.loadConfig();
   await captcha.bind("#dauth-forgot-send-btn", "#dauth-forgot-captcha", bizSend);
 });
@@ -67,7 +72,11 @@ async function submit() {
 
 <template>
   <AuthShell title="重置密码">
-    <n-form :show-label="false" :show-feedback="false" class="form">
+    <div v-if="!features.password_reset" class="closed-tip">
+      <p>密码重置暂时关闭，恢复时间另行通知。</p>
+      <n-button text type="primary" @click="goLogin">返回登录</n-button>
+    </div>
+    <n-form v-else :show-label="false" :show-feedback="false" class="form">
       <n-form-item>
         <n-input v-model:value="email" size="large" round placeholder="请输入邮箱" />
       </n-form-item>
@@ -98,7 +107,7 @@ async function submit() {
         />
       </n-form-item>
     </n-form>
-    <div class="primary-action">
+    <div v-if="features.password_reset" class="primary-action">
       <n-button type="primary" size="large" round block :loading="loading" @click="submit">
         重置密码
       </n-button>
@@ -110,6 +119,11 @@ async function submit() {
 </template>
 
 <style scoped>
+.closed-tip {
+  text-align: center;
+  color: var(--dauth-text-secondary, #6b6b6b);
+  padding: 24px 0;
+}
 .form {
   margin-bottom: 16px;
 }

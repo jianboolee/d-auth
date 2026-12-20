@@ -143,6 +143,20 @@ func (s *Service) SMSLogin(ctx context.Context, phoneRaw, code string, meta Logi
 	if err := s.codes.Verify(ctx, "login", phone, code); err != nil {
 		return nil, err
 	}
+	// 自动建号关停时（DAUTH_SMS_AUTO_REGISTER_ENABLED=false），未注册手机号
+	// 返回 INVALID_CREDENTIALS。存在性判定在验码之后，枚举仍需先持有该号的
+	// 有效验证码，不构成免费枚举口。
+	if !s.cfg.SMSAutoRegisterEnabled {
+		ident, err := s.store.FindIdentity(models.IdentityPhone, phone)
+		if err != nil {
+			return nil, apperr.New(apperr.ErrUnauthorized, "INVALID_CREDENTIALS", "该手机号未注册或已停用")
+		}
+		user, err := s.store.UserByID(ident.UserID)
+		if err != nil {
+			return nil, err
+		}
+		return s.issueToken(user, meta, false)
+	}
 	user, created, err := s.findOrCreateByIdentity(models.IdentityPhone, phone, normalize.MaskPhoneDisplay(phone))
 	if err != nil {
 		return nil, err
@@ -154,6 +168,10 @@ func (s *Service) SendEmail(ctx context.Context, emailRaw, scene, ip string) (st
 	email, ok := normalize.Email(emailRaw)
 	if !ok {
 		return "", apperr.New(apperr.ErrInvalidArgument, "INVALID_EMAIL", "邮箱不正确")
+	}
+	if normalize.EmailDomainBlocked(email, s.cfg.EmailBlockedDomains) {
+		slog.Warn("disposable email domain blocked", "target", normalize.MaskTarget(email), "ip", ip)
+		return "", apperr.New(apperr.ErrInvalidArgument, "EMAIL_DOMAIN_BLOCKED", "该邮箱域名暂不支持，请使用常用邮箱")
 	}
 	scene, ok = sceneAllowed(emailScenes, scene, "register")
 	if !ok {
@@ -176,6 +194,10 @@ func (s *Service) EmailRegister(ctx context.Context, emailRaw, code, pass, nickn
 	email, ok := normalize.Email(emailRaw)
 	if !ok {
 		return nil, apperr.New(apperr.ErrInvalidArgument, "INVALID_EMAIL", "邮箱不正确")
+	}
+	// 与 SendEmail 双重拦截：即使攻击者绕过发码端点直接拿旧码注册，也挡在这里。
+	if normalize.EmailDomainBlocked(email, s.cfg.EmailBlockedDomains) {
+		return nil, apperr.New(apperr.ErrInvalidArgument, "EMAIL_DOMAIN_BLOCKED", "该邮箱域名暂不支持，请使用常用邮箱")
 	}
 	if !password.ValidPlain(pass) {
 		return nil, apperr.New(apperr.ErrInvalidArgument, "WEAK_PASSWORD", "密码至少 8 位")

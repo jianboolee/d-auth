@@ -143,6 +143,10 @@ export class DAuthClient {
     getCaptchaConfig() {
         return this.request("/v1/auth/captcha-config");
     }
+    /** 自助入口开关探针（公开接口）：注册/密码重置/短信自动建号是否开放。 */
+    getAuthFeatures() {
+        return this.request("/v1/auth/features");
+    }
     /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
     sendSms(phone, scene = "login", captchaToken) {
         return this.request("/v1/auth/sms/send", {

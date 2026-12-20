@@ -54,6 +54,8 @@ func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service
 			authg.GET("/return-target", h.ReturnTarget)
 			// 人机验证前端配置探针（公开读）：开关关闭时只返回 enabled=false。
 			authg.GET("/captcha-config", h.CaptchaConfig)
+			// 自助入口开关探针（公开读）：前端据此隐藏注册/忘记密码入口。
+			authg.GET("/features", h.AuthFeatures)
 			authg.POST("/sms/send", h.SendSMS)
 			authg.POST("/sms/login", h.SMSLogin)
 			authg.POST("/email/send-code", h.SendEmail)

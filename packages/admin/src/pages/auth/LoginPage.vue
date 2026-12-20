@@ -10,6 +10,7 @@ import { toLocalCNPhone } from "../../phone";
 import { isRateLimited } from "../../ratelimit";
 import { errMessage } from "../../labels";
 import { useCaptcha } from "../../captcha";
+import { useAuthFeatures } from "../../features";
 import AuthShell from "./AuthShell.vue";
 
 type LoginMode = "sms" | "password";
@@ -89,8 +90,10 @@ function onPhoneUpdate(value: string) {
 
 // 人机验证（阿里云验证码 2.0）：服务端开关开启时由 SDK 接管发送按钮，
 // 发码在 biz 回调里带 captchaVerifyParam 发出；关闭时走原 @click 直发。
-const captcha = useCaptcha(client);
+const captcha = useCaptcha(client, "sms");
 const captchaEnabled = captcha.enabled;
+// 自助入口开关：关停时隐藏注册/忘记密码入口，并调整自动注册文案。
+const { features, load: loadFeatures } = useAuthFeatures(client);
 
 async function bizSendSms(captchaVerifyParam: string): Promise<boolean> {
   clearTip();
@@ -120,6 +123,7 @@ async function sendSms() {
 }
 
 onMounted(async () => {
+  await loadFeatures();
   await captcha.loadConfig();
   await captcha.bind("#dauth-sms-send-btn", "#dauth-sms-captcha", bizSendSms);
 });
@@ -244,7 +248,7 @@ function switchMode(next: LoginMode) {
         注册登录即代表已阅读并同意我们的
         <a :href="paths.terms()" target="_blank" rel="noopener noreferrer">用户协议</a>
         与
-        <a :href="paths.privacy()" target="_blank" rel="noopener noreferrer">隐私政策</a><template v-if="mode === 'sms'">，未注册的手机号将自动注册。</template><template v-else>。</template>
+        <a :href="paths.privacy()" target="_blank" rel="noopener noreferrer">隐私政策</a><template v-if="mode === 'sms' && features.sms_auto_register">，未注册的手机号将自动注册。</template><template v-else-if="mode === 'sms'">。未注册的手机号暂不支持登录。</template><template v-else>。</template>
       </p>
 
       <p class="tip" :class="tip ? tipKind : 'empty'">{{ tip || "\u00a0" }}</p>
@@ -277,8 +281,8 @@ function switchMode(next: LoginMode) {
       <div v-if="mode === 'password'" class="secondary-action">
         <n-space justify="space-between" style="width: 100%">
           <!-- 跳注册/找回保留 query：SSO 流程里新建账号或重置完密码仍能回跳子系统 -->
-          <n-button text @click="router.push({ path: paths.register(), query: route.query })">注册</n-button>
-          <n-button text @click="router.push({ path: paths.forgot(), query: route.query })">忘记密码</n-button>
+          <n-button v-if="features.email_register" text @click="router.push({ path: paths.register(), query: route.query })">注册</n-button>
+          <n-button v-if="features.password_reset" text @click="router.push({ path: paths.forgot(), query: route.query })">忘记密码</n-button>
         </n-space>
       </div>
 

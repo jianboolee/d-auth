@@ -106,8 +106,14 @@ func (h *Handlers) Health(c *gin.Context) {
 //     永远拦截，不受 fail-open 逃生口影响；
 //   - 校验接口调用异常（网络/5xx）→ 默认 503 CAPTCHA_UNAVAILABLE（fail-closed），
 //     DAUTH_CAPTCHA_FAIL_OPEN=true 时放行 + Error 日志。
-func (h *Handlers) requireCaptcha(c *gin.Context, token string) bool {
-	if !h.Cfg.CaptchaEnabled || h.Captcha == nil {
+func (h *Handlers) requireCaptcha(c *gin.Context, token, channel string) bool {
+	enabled := h.Cfg.CaptchaEnabled
+	if channel == "sms" {
+		enabled = enabled && h.Cfg.CaptchaSmsEnabled
+	} else {
+		enabled = enabled && h.Cfg.CaptchaEmailEnabled
+	}
+	if !enabled || h.Captcha == nil {
 		return true
 	}
 	if strings.TrimSpace(token) == "" {
@@ -138,15 +144,40 @@ func (h *Handlers) requireCaptcha(c *gin.Context, token string) bool {
 
 // CaptchaConfig 是公开的前端配置探针：开关关闭时只返回 enabled=false，
 // 不暴露场景 ID；开启时返回前端初始化 SDK 所需的 scene_id / region。
+// email_enabled / sms_enabled 是分通道生效值（总开关 && 通道开关）。
 func (h *Handlers) CaptchaConfig(c *gin.Context) {
 	enabled := h.Cfg.CaptchaEnabled && h.Captcha != nil
-	data := gin.H{"enabled": enabled}
+	data := gin.H{
+		"enabled":       enabled,
+		"email_enabled": enabled && h.Cfg.CaptchaEmailEnabled,
+		"sms_enabled":   enabled && h.Cfg.CaptchaSmsEnabled,
+	}
 	if enabled {
 		data["scene_id"] = h.Cfg.CaptchaSceneID
 		data["prefix"] = h.Cfg.CaptchaPrefix
 		data["region"] = captcha.RegionForEndpoint(h.Cfg.CaptchaEndpoint)
 	}
 	response.OK(c, data)
+}
+
+// featureGate 是自助入口的 API 级关停闸门（docs/self-service-switches.md）：
+// 开关关闭时直接 403，脚本与 UI 一视同仁——只藏前端入口挡不住直调 API。
+func (h *Handlers) featureGate(c *gin.Context, enabled bool, code, msg string) bool {
+	if enabled {
+		return true
+	}
+	WriteError(c, apperr.New(apperr.ErrForbidden, code, msg))
+	return false
+}
+
+// AuthFeatures 是公开的入口开关探针：前端据此隐藏注册/忘记密码入口，
+// 与后端闸门保持同一事实源。
+func (h *Handlers) AuthFeatures(c *gin.Context) {
+	response.OK(c, gin.H{
+		"email_register":    h.Cfg.EmailRegisterEnabled,
+		"password_reset":    h.Cfg.PasswordResetEnabled,
+		"sms_auto_register": h.Cfg.SMSAutoRegisterEnabled,
+	})
 }
 
 func (h *Handlers) JWKS(c *gin.Context) {
@@ -168,7 +199,7 @@ func (h *Handlers) SendSMS(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
-	if !h.requireCaptcha(c, req.CaptchaToken) {
+	if !h.requireCaptcha(c, req.CaptchaToken, "sms") {
 		return
 	}
 	if _, err := h.Auth.SendSMS(c, req.Phone, req.Scene, c.ClientIP()); err != nil {
@@ -213,7 +244,19 @@ func (h *Handlers) SendEmail(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
-	if !h.requireCaptcha(c, req.CaptchaToken) {
+	// 按场景关停：register 随邮箱注册开关，reset_password 随密码重置开关；
+	// bind_email 是已登录用户的自助绑定，不受这两个开关影响。
+	scene := req.Scene
+	if scene == "" {
+		scene = "register"
+	}
+	if scene == "register" && !h.featureGate(c, h.Cfg.EmailRegisterEnabled, "REGISTRATION_DISABLED", "邮箱注册暂时关闭") {
+		return
+	}
+	if scene == "reset_password" && !h.featureGate(c, h.Cfg.PasswordResetEnabled, "PASSWORD_RESET_DISABLED", "密码重置暂时关闭") {
+		return
+	}
+	if !h.requireCaptcha(c, req.CaptchaToken, "email") {
 		return
 	}
 	if _, err := h.Auth.SendEmail(c, req.Email, req.Scene, c.ClientIP()); err != nil {
@@ -233,6 +276,9 @@ type emailRegisterReq struct {
 func (h *Handlers) EmailRegister(c *gin.Context) {
 	var req emailRegisterReq
 	if !response.BindJSON(c, &req) {
+		return
+	}
+	if !h.featureGate(c, h.Cfg.EmailRegisterEnabled, "REGISTRATION_DISABLED", "邮箱注册暂时关闭") {
 		return
 	}
 	if !h.guardAuth(c, authguard.TierSensitive, req.Email) {
@@ -301,7 +347,10 @@ func (h *Handlers) ForgotPassword(c *gin.Context) {
 	if !response.BindJSON(c, &req) {
 		return
 	}
-	if !h.requireCaptcha(c, req.CaptchaToken) {
+	if !h.featureGate(c, h.Cfg.PasswordResetEnabled, "PASSWORD_RESET_DISABLED", "密码重置暂时关闭") {
+		return
+	}
+	if !h.requireCaptcha(c, req.CaptchaToken, "email") {
 		return
 	}
 	if err := h.Auth.ForgotPassword(c, req.Email, c.ClientIP()); err != nil {
@@ -320,6 +369,9 @@ type resetReq struct {
 func (h *Handlers) ResetPassword(c *gin.Context) {
 	var req resetReq
 	if !response.BindJSON(c, &req) {
+		return
+	}
+	if !h.featureGate(c, h.Cfg.PasswordResetEnabled, "PASSWORD_RESET_DISABLED", "密码重置暂时关闭") {
 		return
 	}
 	if !h.guardAuth(c, authguard.TierSensitive, req.Email) {
