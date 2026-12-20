@@ -5,7 +5,7 @@
 - **影响面**：生产 `auth_users` 被写入 44 个垃圾账号（占当时 166 个用户的 26%）
 - **数据风险**：无。44 个账号昵称均为「微信用户」、角色只有 `user`、无手机号/邮箱，
   不能访问任何管理接口，也没有任何业务数据挂在其名下
-- **状态**：数据已清理、代码已修复（**待上线**，见文末遗留项）
+- **状态**：数据已清理、代码已修复，**2026-12-20 已上线**（镜像 `:8eaaf9d`，见文末遗留项）
 
 ## 一、现象
 
@@ -106,9 +106,23 @@ CLIENT_TEST / admin / abc123 / userB166332 / zz168071B2 / （空串）
 
 ## 六、遗留事项
 
-- [ ] **上线**：生产仍跑 `ecf89af`，本修复未部署，漏洞窗口仍然开着。
-  按 AGENTS.md 走 Docker：`make docker-push` → 业务机 `deploy-prod.sh`。
-- [ ] `web_dask` 的 `wechat_app_id` 被误填成手机号 `18610866643`（加密串长度也异常）。
-  fail-closed 上线后它会走真实微信并稳定报 `WECHAT_FAILED`，需在控制台改正或清空。
+- [x] **上线**（2026-12-20）：`git push`（`ecf89af..8eaaf9d`）→ `make docker-push`
+  （ACR `:8eaaf9d` + `:latest`）→ 业务机 `/opt/d-auth` 更新 `.env.prod` 的
+  `DOCKER_TAG=8eaaf9d` 后 `compose pull && up -d`。同批上线的还有 authguard
+  认证限流与 codes.Verify 原子校验（此前都只在本地）。上线验证：
+  伪造 code 打 `web_console` → `WECHAT_NOT_CONFIGURED`；空 code → `INVALID_CODE`；
+  authguard 的 IP 频率桶 / 失败计数在 Redis 正常记账；`mock-open-%` 账号数保持 0。
+- [x] **顺带修正 `DAUTH_TRUSTED_PROXIES`**：原值缺入口机 IP（只有
+  `127.0.0.1,::1,172.17.8.168,172.31.250.0/24`），经入口机的请求会全部塌缩成
+  入口机一个 IP——authguard 上线后会误封全体。已改为
+  `127.0.0.1,::1,172.17.255.63,172.31.250.0/24`，并经公网请求验证 `ip=` 解析为真实客户端 IP。
+- [x] `web_dask` 的 `wechat_app_id` 误填手机号 `18610866643`：已清空 appID 与
+  secret（2026-12-20，备份 `/opt/d-auth/web_dask_client_backup_20261220.csv`），
+  与其它 web client 一致，调 `/wechat/mini` 返回 `WECHAT_NOT_CONFIGURED`。
+  真实小程序 `mp_dcamp` 凭据齐全，走 live，不受影响。
+- [ ] **入口机 nginx `limit_req` 未生效**：P0-4 的模板已在仓库，但入口机
+  `39.107.77.69` 的 SSH（22）从本机与业务机均超时，无法 `make nginx-push`。
+  50 并发打 `/v1/auth/legal` 全部 200，确认线上入口无兜底限流。
+  需要入口机的可达 SSH 通道后执行 `make nginx-push NGINX_SERVER=root@39.107.77.69`。
 - [ ] 登录类事件（成功登录、建号）目前不进 `auth_audit_logs`，本次只能靠 `ip=`
   与 `impl=` 日志推断来源。建议补「新账号创建速率」聚合告警。

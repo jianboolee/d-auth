@@ -25,6 +25,12 @@
   `DAUTH_TRUSTED_PROXIES` 核对为上线时的运维动作（deploy-prod.sh 有预检）
 - ⬜ P1 / P2 待排期
 
+**生产部署（2026-12-20）**：P0-1 / P0-2 / P0-3 已随镜像 `:8eaaf9d` 上线
+（此前修复只在本地，生产一直跑 `ecf89af`）。上线时顺带修正生产
+`DAUTH_TRUSTED_PROXIES` 缺入口机 IP 的问题（详见事件记录遗留项）。
+**P0-4 的入口机 nginx 配置尚未推送**：入口机 SSH 不可达，50 并发实测无
+`limit_req`；拿到可达通道后 `make nginx-push NGINX_SERVER=root@39.107.77.69`。
+
 审计范围（2026-12-19）：
 
 - `api/internal/modules/codes/codes.go`（签发 / 校验 / 限流）
