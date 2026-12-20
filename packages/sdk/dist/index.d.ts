@@ -61,6 +61,18 @@ export type Envelope<T> = {
     message: string;
     data: T;
 };
+/**
+ * 发码端点人机验证（阿里云验证码 2.0）的前端配置，来自 GET /v1/auth/captcha-config。
+ * enabled=false 时发码无需 captcha_token，行为与从前一致；enabled=true 时
+ * sendSms / sendEmail / forgotPassword 必须携带 SDK 回调给出的 captchaVerifyParam。
+ */
+export type CaptchaConfig = {
+    enabled: boolean;
+    scene_id?: string;
+    /** 验证码实例身份标（控制台概览页），前端 SDK 初始化必需 */
+    prefix?: string;
+    region?: string;
+};
 export declare const DAUTH_API_PREFIX = "/v1";
 export declare const DAUTH_JWKS_PATH = "/v1/.well-known/jwks.json";
 export declare class DAuthClient {
@@ -84,7 +96,10 @@ export declare class DAuthClient {
     clearTokens(): void;
     private hasRefreshCredential;
     private request;
-    sendSms(phone: string, scene?: string): Promise<{
+    /** 人机验证配置探针（公开接口）。发码前先问一次，enabled 时才初始化验证码 SDK。 */
+    getCaptchaConfig(): Promise<CaptchaConfig>;
+    /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+    sendSms(phone: string, scene?: string, captchaToken?: string): Promise<{
         ok: boolean;
     }>;
     /**
@@ -97,7 +112,8 @@ export declare class DAuthClient {
         ok: boolean;
     }>;
     smsLogin(phone: string, code: string): Promise<TokenResult>;
-    sendEmail(email: string, scene?: string): Promise<{
+    /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+    sendEmail(email: string, scene?: string, captchaToken?: string): Promise<{
         ok: boolean;
     }>;
     emailRegister(email: string, code: string, password: string, nickname?: string): Promise<TokenResult>;
@@ -105,7 +121,8 @@ export declare class DAuthClient {
     passwordLogin(identifier: string, password: string): Promise<TokenResult>;
     /** 仅邮箱的旧方法，保留兼容；新代码请用 passwordLogin。 */
     emailLogin(email: string, password: string): Promise<TokenResult>;
-    forgotPassword(email: string): Promise<{
+    /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+    forgotPassword(email: string, captchaToken?: string): Promise<{
         ok: boolean;
     }>;
     resetPassword(email: string, code: string, password: string): Promise<{

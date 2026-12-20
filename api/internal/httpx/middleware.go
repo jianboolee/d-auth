@@ -260,8 +260,10 @@ func WriteError(c *gin.Context, err error) {
 			status = http.StatusNotFound
 		case code == "PHONE_TAKEN" || code == "EMAIL_TAKEN" || code == "CLIENT_TAKEN" || code == "ROLE_TAKEN":
 			status = http.StatusConflict
-		case code == "SEND_TOO_FAST" || code == "SEND_LIMIT" || code == "AUTH_TOO_MANY" || code == "AUTH_LOCKED":
+		case code == "SEND_TOO_FAST" || code == "SEND_LIMIT" || code == "AUTH_TOO_MANY" || code == "AUTH_LOCKED" || code == "GLOBAL_SEND_LIMIT":
 			status = http.StatusTooManyRequests
+		case code == "CAPTCHA_UNAVAILABLE":
+			status = http.StatusServiceUnavailable
 		case code == "DISABLED":
 			status = http.StatusForbidden
 		}

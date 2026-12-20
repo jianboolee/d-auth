@@ -232,8 +232,9 @@ credential 校验前 `Guard.Check`，校验后 `Guard.Report` 按错误码记账
 | 2 | P0-2 认证限流 | ✅ 已落地 | 阈值过紧误伤共享出口时 env 可调 |
 | 3 | P0-3 微信 fail-closed | ✅ 已落地（12-20 重修） | 曾被 10-31 重构改回 Mock 降级并被刷号 |
 | 4 | P0-4 nginx limit_req | ✅ 配置已提交 | 上线时 `make nginx-push` + 核对 TRUSTED_PROXIES |
-| 5 | P1-1 CAPTCHA | ⬜ 待排期 | 前端 + SDK + 厂商开通；BFF 路径逐个子系统验证 |
-| 6 | P1-2 / P1-3 | ⬜ 待排期 | 短信预算 / 告警取证 |
+| 5 | P1-1 CAPTCHA | ✅ 代码已落地（2026-12-20，开关默认关） | 阿里云验证码 2.0，首次发码即校验（无痕），覆盖短信/邮箱/forgot；本仓库 web+SDK 已接入；**生产开启前需完成控制台开通与各子系统 BFF 透传**，见 docs/captcha.md |
+| 6 | P1-2 全局熔断 | ✅ 代码已落地（2026-12-20，默认生效） | 按渠道小时/日总量硬顶（500/5000），命中 429 GLOBAL_SEND_LIMIT + slog.Error；厂商侧日限另配 |
+| 7 | P1-3 告警取证 | ⬜ 待排期 | 新账号速率聚合 / 审计日志 |
 
 上线动作（Docker 方案，AGENTS.md 约定）：`make docker-push` → 业务机
 `/opt/d-auth/deploy-prod.sh`；入口机 `make nginx-push NGINX_SERVER=root@入口机`。

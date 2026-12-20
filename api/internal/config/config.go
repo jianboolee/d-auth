@@ -62,6 +62,25 @@ type Config struct {
 	CodePerTargetHr int
 	CodePerIPMinute int
 	CodePerIPHour   int
+	// 全局发送熔断（P1-2）：按渠道（sms/email）各自的小时/自然窗口总量硬顶，
+	// 分布式攻击下短信/邮件费用的最后兜底。0 = 关闭该维度。命中打 slog.Error。
+	SMSGlobalHour   int
+	SMSGlobalDay    int
+	EmailGlobalHour int
+	EmailGlobalDay  int
+	// CaptchaEnabled 是发码端点人机验证（阿里云验证码 2.0）的总开关，默认关。
+	// 开启后 /sms/send、/email/send-code、/password/forgot 必须携带有效
+	// captcha_token；关闭时行为与从前完全一致。随时可开关（重启生效）。
+	CaptchaEnabled bool
+	// CaptchaSceneID 是验证码控制台创建的场景 ID，服务端校验时显式传入防篡改。
+	CaptchaSceneID string
+	// CaptchaPrefix 是验证码实例的身份标（控制台概览页），前端 SDK 初始化必需。
+	CaptchaPrefix string
+	// CaptchaFailOpen 是校验接口调用异常（网络/5xx）时的逃生口：true=放行+告警。
+	// 默认 false（fail-closed）：校验不通过（VerifyResult=false）永远拦截，不受此开关影响。
+	CaptchaFailOpen bool
+	CaptchaEndpoint string
+	CaptchaTimeout  time.Duration
 	// 认证端点（验码/验密侧）防线，见 modules/authguard。与上面的发码限流互补：
 	// 发码限流防短信轰炸，这里防爆破——IP 请求频率、失败指数封禁、目标失败锁定。
 	// BFF 代理会让 IP 塌缩成子系统出口 IP，阈值按真实流量调（gosdk README 有述）。
@@ -103,6 +122,9 @@ type Config struct {
 	AliyunSMSAccessKeySecret string
 	AliyunDMAccessKeyID      string
 	AliyunDMAccessKeySecret  string
+	// 验证码 2.0 的 AccessKey，留空回退通用密钥。RAM 需授 AliyunYundunAFSFullAccess。
+	CaptchaAccessKeyID     string
+	CaptchaAccessKeySecret string
 	OSSAccessKeyID           string
 	OSSAccessKeySecret       string
 	SMSSignName              string
@@ -169,6 +191,8 @@ func Load() *Config {
 	smsKeySecret := firstNonEmpty(env("DAUTH_ALIYUN_SMS_ACCESS_KEY_SECRET", ""), aliyunKeySecret)
 	dmKeyID := firstNonEmpty(env("DAUTH_ALIYUN_DM_ACCESS_KEY_ID", ""), aliyunKeyID)
 	dmKeySecret := firstNonEmpty(env("DAUTH_ALIYUN_DM_ACCESS_KEY_SECRET", ""), aliyunKeySecret)
+	captchaKeyID := firstNonEmpty(env("DAUTH_CAPTCHA_ACCESS_KEY_ID", ""), aliyunKeyID)
+	captchaKeySecret := firstNonEmpty(env("DAUTH_CAPTCHA_ACCESS_KEY_SECRET", ""), aliyunKeySecret)
 	ossKeyID := firstNonEmpty(env("DAUTH_OSS_ACCESS_KEY_ID", ""), aliyunKeyID)
 	ossKeySecret := firstNonEmpty(env("DAUTH_OSS_ACCESS_KEY_SECRET", ""), aliyunKeySecret)
 	// DAUTH_OSS_PREFIX 是旧名字，保留兼容；新名字是 DAUTH_OSS_ROOT_DIR。
@@ -221,6 +245,16 @@ func Load() *Config {
 		CodePerTargetHr:          envInt("DAUTH_CODE_PER_TARGET_HOUR", 10),
 		CodePerIPMinute:          envInt("DAUTH_CODE_PER_IP_MINUTE", 10),
 		CodePerIPHour:            envInt("DAUTH_CODE_PER_IP_HOUR", 100),
+		SMSGlobalHour:            envInt("DAUTH_SMS_GLOBAL_HOUR", 500),
+		SMSGlobalDay:             envInt("DAUTH_SMS_GLOBAL_DAY", 5000),
+		EmailGlobalHour:          envInt("DAUTH_EMAIL_GLOBAL_HOUR", 500),
+		EmailGlobalDay:           envInt("DAUTH_EMAIL_GLOBAL_DAY", 5000),
+		CaptchaEnabled:           envBool("DAUTH_CAPTCHA_ENABLED", false),
+		CaptchaSceneID:           strings.TrimSpace(env("DAUTH_CAPTCHA_SCENE_ID", "")),
+		CaptchaPrefix:            strings.TrimSpace(env("DAUTH_CAPTCHA_PREFIX", "")),
+		CaptchaFailOpen:          envBool("DAUTH_CAPTCHA_FAIL_OPEN", false),
+		CaptchaEndpoint:          env("DAUTH_CAPTCHA_ENDPOINT", "captcha.cn-shanghai.aliyuncs.com"),
+		CaptchaTimeout:           envDuration("DAUTH_CAPTCHA_TIMEOUT", 5*time.Second),
 		AuthLoginPerIPMinute:     envInt("DAUTH_AUTH_LOGIN_PER_IP_MINUTE", 10),
 		AuthLoginPerIPHour:       envInt("DAUTH_AUTH_LOGIN_PER_IP_HOUR", 60),
 		AuthSensitivePerIPMinute: envInt("DAUTH_AUTH_SENSITIVE_PER_IP_MINUTE", 5),
@@ -241,6 +275,8 @@ func Load() *Config {
 		AliyunSMSAccessKeySecret: smsKeySecret,
 		AliyunDMAccessKeyID:      dmKeyID,
 		AliyunDMAccessKeySecret:  dmKeySecret,
+		CaptchaAccessKeyID:       captchaKeyID,
+		CaptchaAccessKeySecret:   captchaKeySecret,
 		OSSAccessKeyID:           ossKeyID,
 		OSSAccessKeySecret:       ossKeySecret,
 		SMSSignName:              env("DAUTH_ALIYUN_SMS_SIGN_NAME", ""),

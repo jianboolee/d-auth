@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jianboolee/d-auth/internal/config"
 	"github.com/jianboolee/d-auth/internal/httpx"
+	"github.com/jianboolee/d-auth/internal/infra/captcha"
 	"github.com/jianboolee/d-auth/internal/infra/database"
 	"github.com/jianboolee/d-auth/internal/infra/mailer"
 	"github.com/jianboolee/d-auth/internal/infra/ossstore"
@@ -85,12 +86,30 @@ func New(cfg *config.Config) (*gin.Engine, error) {
 		slog.Info("user profile cache disabled")
 	}
 	codeSvc := codes.New(redis, codes.Options{
-		TTL:         cfg.CodeTTL,
-		Cooldown:    cfg.CodeCooldown,
-		PerTargetHr: cfg.CodePerTargetHr,
-		PerIPMinute: cfg.CodePerIPMinute,
-		PerIPHour:   cfg.CodePerIPHour,
+		TTL:             cfg.CodeTTL,
+		Cooldown:        cfg.CodeCooldown,
+		PerTargetHr:     cfg.CodePerTargetHr,
+		PerIPMinute:     cfg.CodePerIPMinute,
+		PerIPHour:       cfg.CodePerIPHour,
+		SMSGlobalHour:   cfg.SMSGlobalHour,
+		SMSGlobalDay:    cfg.SMSGlobalDay,
+		EmailGlobalHour: cfg.EmailGlobalHour,
+		EmailGlobalDay:  cfg.EmailGlobalDay,
 	})
+	// 发码端点人机验证（阿里云验证码 2.0）：dev 用 Mock（固定 token），
+	// 生产走真实校验。总开关 DAUTH_CAPTCHA_ENABLED 默认关，关闭时行为与从前一致。
+	var captchaVerifier captcha.Verifier = &captcha.Mock{}
+	if !cfg.IsDev() {
+		captchaVerifier = captcha.NewAliyun(cfg.CaptchaAccessKeyID, cfg.CaptchaAccessKeySecret,
+			cfg.CaptchaSceneID, cfg.CaptchaEndpoint, cfg.CaptchaTimeout)
+	}
+	if cfg.CaptchaEnabled {
+		slog.Info("captcha enabled on code-send endpoints", "dev_mock", cfg.IsDev(), "fail_open", cfg.CaptchaFailOpen)
+		if !cfg.IsDev() && (cfg.CaptchaAccessKeyID == "" || cfg.CaptchaSceneID == "") {
+			slog.Error("captcha enabled but AccessKey/SceneID missing: sends will fail closed",
+				"has_ak", cfg.CaptchaAccessKeyID != "", "has_scene", cfg.CaptchaSceneID != "")
+		}
+	}
 	// refresh token 白名单（会话状态）存 Redis。fail-closed：Redis 不可用时
 	// 登录/续期直接失败，这与 usercache 的 fail-open 不同（那是可选缓存）。
 	sessionStore := sessionstore.New(redis, cfg.JWTRefreshTTL)
@@ -111,7 +130,7 @@ func New(cfg *config.Config) (*gin.Engine, error) {
 	adminSvc := admin.New(cfg, st, sessionStore, userCache)
 	legalSvc := legal.New(st)
 	profileSvc := profile.New(cfg, st, userCache)
-	return httpx.NewRouter(cfg, authSvc, userSvc, adminSvc, legalSvc, profileSvc, guard), nil
+	return httpx.NewRouter(cfg, authSvc, userSvc, adminSvc, legalSvc, profileSvc, guard, captchaVerifier), nil
 }
 
 func findMigrations() string {

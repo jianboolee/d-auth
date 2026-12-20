@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jianboolee/d-auth/internal/config"
+	"github.com/jianboolee/d-auth/internal/infra/captcha"
 	"github.com/jianboolee/d-auth/internal/infra/ossstore"
 	"github.com/jianboolee/d-auth/internal/modules/admin"
 	"github.com/jianboolee/d-auth/internal/modules/auth"
@@ -14,7 +15,7 @@ import (
 	"github.com/jianboolee/d-auth/internal/modules/usersvc"
 )
 
-func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service, adm *admin.Service, legalSvc *legal.Service, profiles *profile.Service, guard *authguard.Guard) *gin.Engine {
+func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service, adm *admin.Service, legalSvc *legal.Service, profiles *profile.Service, guard *authguard.Guard, captchaVerifier captcha.Verifier) *gin.Engine {
 	if cfg.IsDev() {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -33,7 +34,7 @@ func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service
 		slog.Error("登录回跳白名单存在无法解析的通配条目，已忽略（不会放行）", "entries", invalid)
 	}
 
-	h := &Handlers{Cfg: cfg, Auth: authSvc, Users: users, Admin: adm, LegalDocs: legalSvc, Profiles: profiles, Guard: guard}
+	h := &Handlers{Cfg: cfg, Auth: authSvc, Users: users, Admin: adm, LegalDocs: legalSvc, Profiles: profiles, Guard: guard, Captcha: captchaVerifier}
 
 	r.GET("/health", h.Health)
 	r.GET("/static/*path", StaticUploads(ossstore.DataRoot()))
@@ -51,6 +52,8 @@ func NewRouter(cfg *config.Config, authSvc *auth.Service, users *usersvc.Service
 			// 登录回跳白名单校验（公开读）：登录页带着 URL 上的 client/return_to
 			// 来问「这个地址允许跳吗」，服务端判定，前端不接触白名单。
 			authg.GET("/return-target", h.ReturnTarget)
+			// 人机验证前端配置探针（公开读）：开关关闭时只返回 enabled=false。
+			authg.GET("/captcha-config", h.CaptchaConfig)
 			authg.POST("/sms/send", h.SendSMS)
 			authg.POST("/sms/login", h.SMSLogin)
 			authg.POST("/email/send-code", h.SendEmail)

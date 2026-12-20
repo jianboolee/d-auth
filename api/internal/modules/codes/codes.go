@@ -23,6 +23,12 @@ type Options struct {
 	PerTargetHr int           // 同一目标每小时上限（跨 scene，硬上限）
 	PerIPMinute int           // 同一来源 IP 每分钟上限
 	PerIPHour   int           // 同一来源 IP 每小时上限
+	// 全局熔断（P1-2）：按渠道的总量硬顶，分布式攻击下费用的最后兜底。
+	// <=0 表示关闭该维度。窗口是固定 24h（非自然日），与其余桶同构。
+	SMSGlobalHour   int
+	SMSGlobalDay    int
+	EmailGlobalHour int
+	EmailGlobalDay  int
 }
 
 func (o Options) withDefaults() Options {
@@ -103,6 +109,29 @@ func (s *Service) Issue(ctx context.Context, in IssueInput) (string, error) {
 			},
 		)
 	}
+	// 全局桶放在最后：目标/IP 配额先命中时不打全局告警（那是常态限流）。
+	globalHour, globalDay := s.opts.SMSGlobalHour, s.opts.SMSGlobalDay
+	if in.Channel == "email" {
+		globalHour, globalDay = s.opts.EmailGlobalHour, s.opts.EmailGlobalDay
+	}
+	if globalHour > 0 {
+		buckets = append(buckets, rateBucket{
+			key:    fmt.Sprintf("rate:global:hour:%s", in.Channel),
+			limit:  globalHour,
+			window: time.Hour,
+			code:   "GLOBAL_SEND_LIMIT",
+			msg:    "发送总量已达上限，请稍后再试",
+		})
+	}
+	if globalDay > 0 {
+		buckets = append(buckets, rateBucket{
+			key:    fmt.Sprintf("rate:global:day:%s", in.Channel),
+			limit:  globalDay,
+			window: 24 * time.Hour,
+			code:   "GLOBAL_SEND_LIMIT",
+			msg:    "发送总量已达上限，请明天再试",
+		})
+	}
 
 	allowed, hit, err := s.consume(ctx, buckets, codeKey, sum, s.opts.TTL)
 	if err != nil {
@@ -110,9 +139,16 @@ func (s *Service) Issue(ctx context.Context, in IssueInput) (string, error) {
 	}
 	if !allowed {
 		// 记录命中的桶，便于发现滥用与按真实流量调参（target 脱敏，不落明文号码）。
-		slog.Warn("code send rate limited",
-			"channel", in.Channel, "scene", in.Scene,
-			"target", normalize.MaskTarget(in.Target), "ip", in.IP, "bucket", hit)
+		// 全局熔断命中是异常事件（可能正被分布式轰炸），用 Error 级别触发告警。
+		if hit.code == "GLOBAL_SEND_LIMIT" {
+			slog.Error("code send GLOBAL budget exhausted",
+				"channel", in.Channel, "scene", in.Scene,
+				"target", normalize.MaskTarget(in.Target), "ip", in.IP, "bucket", hit.key)
+		} else {
+			slog.Warn("code send rate limited",
+				"channel", in.Channel, "scene", in.Scene,
+				"target", normalize.MaskTarget(in.Target), "ip", in.IP, "bucket", hit)
+		}
 		return "", apperr.New(apperr.ErrRateLimited, hit.code, hit.msg)
 	}
 	return code, nil

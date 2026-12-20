@@ -139,10 +139,15 @@ export class DAuthClient {
         }
         return parsed.data;
     }
-    sendSms(phone, scene = "login") {
+    /** 人机验证配置探针（公开接口）。发码前先问一次，enabled 时才初始化验证码 SDK。 */
+    getCaptchaConfig() {
+        return this.request("/v1/auth/captcha-config");
+    }
+    /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+    sendSms(phone, scene = "login", captchaToken) {
         return this.request("/v1/auth/sms/send", {
             method: "POST",
-            body: JSON.stringify({ phone, scene }),
+            body: JSON.stringify(captchaToken ? { phone, scene, captcha_token: captchaToken } : { phone, scene }),
         });
     }
     /**
@@ -165,10 +170,11 @@ export class DAuthClient {
         this.persistTokens(data);
         return data;
     }
-    sendEmail(email, scene = "register") {
+    /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+    sendEmail(email, scene = "register", captchaToken) {
         return this.request("/v1/auth/email/send-code", {
             method: "POST",
-            body: JSON.stringify({ email, scene }),
+            body: JSON.stringify(captchaToken ? { email, scene, captcha_token: captchaToken } : { email, scene }),
         });
     }
     async emailRegister(email, code, password, nickname = "") {
@@ -197,10 +203,11 @@ export class DAuthClient {
         this.persistTokens(data);
         return data;
     }
-    forgotPassword(email) {
+    /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+    forgotPassword(email, captchaToken) {
         return this.request("/v1/auth/password/forgot", {
             method: "POST",
-            body: JSON.stringify({ email }),
+            body: JSON.stringify(captchaToken ? { email, captcha_token: captchaToken } : { email }),
         });
     }
     resetPassword(email, code, password) {

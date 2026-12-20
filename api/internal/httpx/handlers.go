@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -15,6 +16,7 @@ import (
 	"github.com/jianboolee/d-auth/internal/config"
 	"github.com/jianboolee/d-auth/internal/contextx"
 	"github.com/jianboolee/d-auth/internal/idgen"
+	"github.com/jianboolee/d-auth/internal/infra/captcha"
 	"github.com/jianboolee/d-auth/internal/models"
 	"github.com/jianboolee/d-auth/internal/modules/admin"
 	"github.com/jianboolee/d-auth/internal/modules/auth"
@@ -39,6 +41,9 @@ type Handlers struct {
 	// Guard 是公开认证端点的防爆破防线（IP 限流 / 失败封禁 / 目标锁定）。
 	// 见 modules/authguard；nil 时相关方法安全放行。
 	Guard *authguard.Guard
+	// Captcha 是发码端点的人机验证校验器（阿里云验证码 2.0）。
+	// 只在 Cfg.CaptchaEnabled 时生效；nil 或开关关闭时直接放行。
+	Captcha captcha.Verifier
 }
 
 // 两枚 cookie 分工明确：
@@ -94,6 +99,56 @@ func (h *Handlers) Health(c *gin.Context) {
 	response.OK(c, gin.H{"status": "ok"})
 }
 
+// requireCaptcha 在发码前做人机验证（仅 Cfg.CaptchaEnabled 时）。返回 false 表示
+// 已写错误响应，调用方直接 return。语义（docs/captcha.md）：
+//   - 缺 token → 400 CAPTCHA_REQUIRED；
+//   - 校验不通过（VerifyResult=false，含重放 F008/F018）→ 400 CAPTCHA_INVALID，
+//     永远拦截，不受 fail-open 逃生口影响；
+//   - 校验接口调用异常（网络/5xx）→ 默认 503 CAPTCHA_UNAVAILABLE（fail-closed），
+//     DAUTH_CAPTCHA_FAIL_OPEN=true 时放行 + Error 日志。
+func (h *Handlers) requireCaptcha(c *gin.Context, token string) bool {
+	if !h.Cfg.CaptchaEnabled || h.Captcha == nil {
+		return true
+	}
+	if strings.TrimSpace(token) == "" {
+		WriteError(c, apperr.New(apperr.ErrInvalidArgument, "CAPTCHA_REQUIRED", "请先完成人机验证"))
+		return false
+	}
+	res, err := h.Captcha.Verify(c, token)
+	if err != nil {
+		slog.Error("captcha verify unavailable",
+			"err", err, "ip", c.ClientIP(), "path", c.Request.URL.Path, "fail_open", h.Cfg.CaptchaFailOpen)
+		if h.Cfg.CaptchaFailOpen {
+			return true
+		}
+		WriteError(c, apperr.New(apperr.ErrUnavailable, "CAPTCHA_UNAVAILABLE", "人机验证服务暂不可用，请稍后再试"))
+		return false
+	}
+	if !res.Pass {
+		slog.Warn("captcha rejected", "verify_code", res.Code, "ip", c.ClientIP(), "path", c.Request.URL.Path)
+		WriteError(c, apperr.New(apperr.ErrInvalidArgument, "CAPTCHA_INVALID", "人机验证未通过，请重试"))
+		return false
+	}
+	if res.Code == "T002" {
+		// 阿里云 QPS 容灾自动放行：验证通过但无安全防护，值得告警。
+		slog.Error("captcha QPS disaster-recovery auto-pass (no protection)", "ip", c.ClientIP())
+	}
+	return true
+}
+
+// CaptchaConfig 是公开的前端配置探针：开关关闭时只返回 enabled=false，
+// 不暴露场景 ID；开启时返回前端初始化 SDK 所需的 scene_id / region。
+func (h *Handlers) CaptchaConfig(c *gin.Context) {
+	enabled := h.Cfg.CaptchaEnabled && h.Captcha != nil
+	data := gin.H{"enabled": enabled}
+	if enabled {
+		data["scene_id"] = h.Cfg.CaptchaSceneID
+		data["prefix"] = h.Cfg.CaptchaPrefix
+		data["region"] = captcha.RegionForEndpoint(h.Cfg.CaptchaEndpoint)
+	}
+	response.OK(c, data)
+}
+
 func (h *Handlers) JWKS(c *gin.Context) {
 	// 公钥是公开信息；客户端（gosdk Verifier）按同一节奏缓存，轮换靠 kid。
 	c.Header("Cache-Control", "public, max-age=300")
@@ -103,11 +158,17 @@ func (h *Handlers) JWKS(c *gin.Context) {
 type sendSMSReq struct {
 	Phone string `json:"phone"`
 	Scene string `json:"scene"`
+	// CaptchaToken 是阿里云验证码 2.0 的 CaptchaVerifyParam，原样透传。
+	// 仅 DAUTH_CAPTCHA_ENABLED=true 时必填。
+	CaptchaToken string `json:"captcha_token"`
 }
 
 func (h *Handlers) SendSMS(c *gin.Context) {
 	var req sendSMSReq
 	if !response.BindJSON(c, &req) {
+		return
+	}
+	if !h.requireCaptcha(c, req.CaptchaToken) {
 		return
 	}
 	if _, err := h.Auth.SendSMS(c, req.Phone, req.Scene, c.ClientIP()); err != nil {
@@ -143,11 +204,16 @@ func (h *Handlers) SMSLogin(c *gin.Context) {
 type sendEmailReq struct {
 	Email string `json:"email"`
 	Scene string `json:"scene"`
+	// CaptchaToken 同 sendSMSReq；ForgotPassword 复用本结构体。
+	CaptchaToken string `json:"captcha_token"`
 }
 
 func (h *Handlers) SendEmail(c *gin.Context) {
 	var req sendEmailReq
 	if !response.BindJSON(c, &req) {
+		return
+	}
+	if !h.requireCaptcha(c, req.CaptchaToken) {
 		return
 	}
 	if _, err := h.Auth.SendEmail(c, req.Email, req.Scene, c.ClientIP()); err != nil {
@@ -233,6 +299,9 @@ func (h *Handlers) EmailLogin(c *gin.Context) {
 func (h *Handlers) ForgotPassword(c *gin.Context) {
 	var req sendEmailReq
 	if !response.BindJSON(c, &req) {
+		return
+	}
+	if !h.requireCaptcha(c, req.CaptchaToken) {
 		return
 	}
 	if err := h.Auth.ForgotPassword(c, req.Email, c.ClientIP()); err != nil {

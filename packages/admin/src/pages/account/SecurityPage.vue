@@ -10,6 +10,7 @@ import { useRouter } from "vue-router";
 import { normalizePhoneInput, phoneLooksValid } from "../../phone";
 import { isRateLimited } from "../../ratelimit";
 import { errMessage, identityLabel } from "../../labels";
+import { useCaptcha } from "../../captcha";
 
 const client = useAdminClient();
 const session = useAuthSession();
@@ -152,23 +153,66 @@ function close() {
   show.value = false;
 }
 
+// 人机验证（阿里云验证码 2.0）：发送按钮在弹窗里、随面板条件渲染，SDK 要求
+// 初始化时元素已在 DOM——按官方 FAQ Q1 用「隐藏触发按钮 + 共享实例」模式：
+// 页面根部放常隐按钮，初始化一次；真实按钮先做格式校验，再程序化点击隐藏按钮。
+const captcha = useCaptcha(client);
+const captchaEnabled = captcha.enabled;
+
+async function bizSendNewCode(captchaVerifyParam: string): Promise<boolean> {
+  ph.sendingNew = true;
+  try {
+    await client.sendSms(ph.next.trim(), "bind_phone", captchaVerifyParam || undefined);
+    message.success("验证码已发送");
+    startNewCd();
+    return true;
+  } catch (e: unknown) {
+    message.error(errMessage(e));
+    // 命中限流也进入倒计时，避免反复点击被连续拒绝（真正的限制在服务端）
+    if (isRateLimited(e)) startNewCd();
+    return false;
+  } finally {
+    ph.sendingNew = false;
+  }
+}
+
+async function bizSendEmailCode(captchaVerifyParam: string): Promise<boolean> {
+  em.sending = true;
+  try {
+    await client.sendEmail(em.next.trim(), "bind_email", captchaVerifyParam || undefined);
+    message.success("验证码已发送");
+    startEmailCd();
+    return true;
+  } catch (e: unknown) {
+    message.error(errMessage(e));
+    if (isRateLimited(e)) startEmailCd();
+    return false;
+  } finally {
+    em.sending = false;
+  }
+}
+
+// SDK 回调按当前打开的面板分发到对应的发码业务。
+async function bizSendSecurity(captchaVerifyParam: string): Promise<boolean> {
+  return panel.value === "phone"
+    ? bizSendNewCode(captchaVerifyParam)
+    : bizSendEmailCode(captchaVerifyParam);
+}
+
+function triggerSecurityCaptcha() {
+  document.getElementById("dauth-security-captcha-trigger")?.click();
+}
+
 async function sendNewCode() {
   if (!phoneValid.value) {
     message.error("请输入正确的手机号");
     return;
   }
-  ph.sendingNew = true;
-  try {
-    await client.sendSms(ph.next.trim(), "bind_phone");
-    message.success("验证码已发送");
-    startNewCd();
-  } catch (e: unknown) {
-    message.error(errMessage(e));
-    // 命中限流也进入倒计时，避免反复点击被连续拒绝（真正的限制在服务端）
-    if (isRateLimited(e)) startNewCd();
-  } finally {
-    ph.sendingNew = false;
+  if (captchaEnabled.value) {
+    triggerSecurityCaptcha();
+    return;
   }
+  await bizSendNewCode("");
 }
 
 async function sendEmailCode() {
@@ -176,17 +220,11 @@ async function sendEmailCode() {
     message.error("请输入正确的邮箱");
     return;
   }
-  em.sending = true;
-  try {
-    await client.sendEmail(em.next.trim(), "bind_email");
-    message.success("验证码已发送");
-    startEmailCd();
-  } catch (e: unknown) {
-    message.error(errMessage(e));
-    if (isRateLimited(e)) startEmailCd();
-  } finally {
-    em.sending = false;
+  if (captchaEnabled.value) {
+    triggerSecurityCaptcha();
+    return;
   }
+  await bizSendEmailCode("");
 }
 
 async function refreshUser() {
@@ -374,13 +412,18 @@ async function submitDelete() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   loadIdentities();
+  await captcha.loadConfig();
+  await captcha.bind("#dauth-security-captcha-trigger", "#dauth-security-captcha", bizSendSecurity);
 });
 </script>
 
 <template>
   <div class="dauth-page security">
+    <!-- 人机验证共享实例：隐藏触发按钮 + 弹窗挂载点（仅服务端开关开启时由 SDK 使用） -->
+    <button id="dauth-security-captcha-trigger" type="button" style="display: none" aria-hidden="true"></button>
+    <div id="dauth-security-captcha"></div>
     <div class="list">
       <div v-for="row in rows" :key="row.key" class="row">
         <i :class="`${row.icon} dauth-ri row-icon`" />

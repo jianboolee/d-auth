@@ -321,3 +321,30 @@ func TestVerifyAttemptsAreAtomicUnderConcurrency(t *testing.T) {
 		t.Fatalf("code key should be deleted after lock, exists=%d err=%v", n, err)
 	}
 }
+
+// 全局熔断（P1-2）：按渠道总量硬顶，与目标/IP 配额独立。
+// 渠道名带本轮随机段，避免与上一轮运行残留的全局计数（TTL 1h/24h）互相干扰。
+func TestGlobalBudgetCircuitBreaker(t *testing.T) {
+	channel := fmt.Sprintf("sms-%d-%d", runA, runB)
+	s, _ := newTestService(t, Options{
+		Cooldown:      time.Millisecond,
+		PerTargetHr:   100,
+		PerIPMinute:   100,
+		PerIPHour:     1000,
+		SMSGlobalHour: 2,
+	})
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, err := s.Issue(ctx, IssueInput{Scene: "login", Target: target(fmt.Sprintf("g%d", i)), IP: testIP(i), Channel: channel}); err != nil {
+			t.Fatalf("issue %d within budget: %v", i, err)
+		}
+	}
+	_, err := s.Issue(ctx, IssueInput{Scene: "login", Target: target("g-over"), IP: testIP(9), Channel: channel})
+	if codeOf(err) != "GLOBAL_SEND_LIMIT" {
+		t.Fatalf("over global hour budget: want GLOBAL_SEND_LIMIT, got %v", err)
+	}
+	// 不同渠道互不影响（email 走自己的预算，未配置则不限）
+	if _, err := s.Issue(ctx, IssueInput{Scene: "register", Target: "g-other@example.test", IP: testIP(9), Channel: "email-" + channel}); err != nil {
+		t.Fatalf("other channel must be independent: %v", err)
+	}
+}

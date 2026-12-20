@@ -63,6 +63,19 @@ export type TokenResult = {
 
 export type Envelope<T> = { code: string; message: string; data: T };
 
+/**
+ * 发码端点人机验证（阿里云验证码 2.0）的前端配置，来自 GET /v1/auth/captcha-config。
+ * enabled=false 时发码无需 captcha_token，行为与从前一致；enabled=true 时
+ * sendSms / sendEmail / forgotPassword 必须携带 SDK 回调给出的 captchaVerifyParam。
+ */
+export type CaptchaConfig = {
+  enabled: boolean;
+  scene_id?: string;
+  /** 验证码实例身份标（控制台概览页），前端 SDK 初始化必需 */
+  prefix?: string;
+  region?: string;
+};
+
 const TOKEN_KEY = "dauth_access_token";
 const REFRESH_KEY = "dauth_refresh_token";
 
@@ -211,10 +224,18 @@ export class DAuthClient {
     return (parsed as Envelope<T>).data;
   }
 
-  sendSms(phone: string, scene = "login") {
+  /** 人机验证配置探针（公开接口）。发码前先问一次，enabled 时才初始化验证码 SDK。 */
+  getCaptchaConfig() {
+    return this.request<CaptchaConfig>("/v1/auth/captcha-config");
+  }
+
+  /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+  sendSms(phone: string, scene = "login", captchaToken?: string) {
     return this.request<{ ok: boolean }>("/v1/auth/sms/send", {
       method: "POST",
-      body: JSON.stringify({ phone, scene }),
+      body: JSON.stringify(
+        captchaToken ? { phone, scene, captcha_token: captchaToken } : { phone, scene },
+      ),
     });
   }
 
@@ -240,10 +261,13 @@ export class DAuthClient {
     return data;
   }
 
-  sendEmail(email: string, scene = "register") {
+  /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+  sendEmail(email: string, scene = "register", captchaToken?: string) {
     return this.request<{ ok: boolean }>("/v1/auth/email/send-code", {
       method: "POST",
-      body: JSON.stringify({ email, scene }),
+      body: JSON.stringify(
+        captchaToken ? { email, scene, captcha_token: captchaToken } : { email, scene },
+      ),
     });
   }
 
@@ -276,10 +300,11 @@ export class DAuthClient {
     return data;
   }
 
-  forgotPassword(email: string) {
+  /** captchaToken：captcha-config.enabled=true 时必传（阿里云 captchaVerifyParam 原样透传）。 */
+  forgotPassword(email: string, captchaToken?: string) {
     return this.request<{ ok: boolean }>("/v1/auth/password/forgot", {
       method: "POST",
-      body: JSON.stringify({ email }),
+      body: JSON.stringify(captchaToken ? { email, captcha_token: captchaToken } : { email }),
     });
   }
 

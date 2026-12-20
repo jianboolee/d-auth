@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { NForm, NFormItem, NInput, NButton, NSpace } from "naive-ui";
 import { useAdminClient } from "../../client";
@@ -9,6 +9,7 @@ import { resolveReturnTo } from "../../returnto";
 import { toLocalCNPhone } from "../../phone";
 import { isRateLimited } from "../../ratelimit";
 import { errMessage } from "../../labels";
+import { useCaptcha } from "../../captcha";
 import AuthShell from "./AuthShell.vue";
 
 type LoginMode = "sms" | "password";
@@ -86,26 +87,42 @@ function onPhoneUpdate(value: string) {
   clearTip();
 }
 
-async function sendSms() {
+// 人机验证（阿里云验证码 2.0）：服务端开关开启时由 SDK 接管发送按钮，
+// 发码在 biz 回调里带 captchaVerifyParam 发出；关闭时走原 @click 直发。
+const captcha = useCaptcha(client);
+const captchaEnabled = captcha.enabled;
+
+async function bizSendSms(captchaVerifyParam: string): Promise<boolean> {
   clearTip();
   if (!phoneValid.value) {
     setTip("请输入正确的手机号", "error");
-    return;
+    return false;
   }
   sending.value = true;
   try {
-    await client.sendSms(phone.value.trim(), "login");
+    await client.sendSms(phone.value.trim(), "login", captchaVerifyParam || undefined);
     setTip("验证码已发送，请查收短信");
     startCountdown(60);
+    return true;
   } catch (e: unknown) {
     setTip(errMessage(e), "error");
     // 命中限流时也进入倒计时，避免用户反复点击被连续拒绝。
     // 注意这纯粹是体验优化，真正的限制在服务端。
     if (isRateLimited(e)) startCountdown(60);
+    return false;
   } finally {
     sending.value = false;
   }
 }
+
+async function sendSms() {
+  await bizSendSms("");
+}
+
+onMounted(async () => {
+  await captcha.loadConfig();
+  await captcha.bind("#dauth-sms-send-btn", "#dauth-sms-captcha", bizSendSms);
+});
 
 async function loginSms() {
   clearTip();
@@ -183,15 +200,18 @@ function switchMode(next: LoginMode) {
                 placeholder="请输入验证码"
               />
               <n-button
+                id="dauth-sms-send-btn"
                 size="large"
                 round
                 :loading="sending"
                 :disabled="!canSendSms && !sending"
-                @click="sendSms"
+                @click="captchaEnabled ? undefined : sendSms"
               >
                 {{ sendLabel }}
               </n-button>
             </div>
+            <!-- 验证码弹窗挂载点（仅服务端开关开启时由 SDK 使用） -->
+            <div id="dauth-sms-captcha"></div>
           </n-form-item>
         </n-form>
 

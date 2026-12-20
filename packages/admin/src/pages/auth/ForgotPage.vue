@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { NForm, NFormItem, NInput, NButton, useMessage } from "naive-ui";
 import { useAdminClient } from "../../client";
 import { useAuthPaths } from "../../paths";
 import { errMessage } from "../../labels";
+import { useCaptcha } from "../../captcha";
 import AuthShell from "./AuthShell.vue";
 
 const router = useRouter();
@@ -23,17 +24,32 @@ function goLogin() {
   router.push({ path: paths.login(), query: route.query });
 }
 
-async function send() {
+// 人机验证：服务端开关开启时 SDK 接管发送按钮，关闭时走原 @click 直发。
+const captcha = useCaptcha(client);
+const captchaEnabled = captcha.enabled;
+
+async function bizSend(captchaVerifyParam: string): Promise<boolean> {
   sending.value = true;
   try {
-    await client.sendEmail(email.value, "reset_password");
+    await client.sendEmail(email.value, "reset_password", captchaVerifyParam || undefined);
     message.success("如邮箱存在将收到验证码");
+    return true;
   } catch (e: unknown) {
     message.error(errMessage(e));
+    return false;
   } finally {
     sending.value = false;
   }
 }
+
+async function send() {
+  await bizSend("");
+}
+
+onMounted(async () => {
+  await captcha.loadConfig();
+  await captcha.bind("#dauth-forgot-send-btn", "#dauth-forgot-captcha", bizSend);
+});
 
 async function submit() {
   loading.value = true;
@@ -58,10 +74,18 @@ async function submit() {
       <n-form-item>
         <div class="dauth-code-row">
           <n-input v-model:value="code" size="large" round placeholder="请输入验证码" />
-          <n-button size="large" round :loading="sending" @click="send">
+          <n-button
+            id="dauth-forgot-send-btn"
+            size="large"
+            round
+            :loading="sending"
+            @click="captchaEnabled ? undefined : send"
+          >
             发送验证码
           </n-button>
         </div>
+        <!-- 验证码弹窗挂载点（仅服务端开关开启时由 SDK 使用） -->
+        <div id="dauth-forgot-captcha"></div>
       </n-form-item>
       <n-form-item>
         <n-input

@@ -14,6 +14,7 @@ var (
 	ErrInvalidPassword = errors.New("invalid_password")
 	ErrPhoneTaken      = errors.New("phone_taken")
 	ErrEmailTaken      = errors.New("email_taken")
+	ErrUnavailable     = errors.New("unavailable")
 )
 
 type Coded struct {
