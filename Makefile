@@ -190,18 +190,18 @@ docker-login:
 # 本地缺哪个就从 DaoCloud 镜像源按 digest 补哪个（Docker Hub 直连经常超时）。
 # 更新基础镜像版本时：改 Dockerfile 的 tag+digest 与下面三个变量，保持一致。
 DOCKER_MIRROR ?= docker.m.daocloud.io
-BASE_NODE   = node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375b104f4ce695701f0e8cd496400
+BASE_NODE   = node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 BASE_GOLANG = golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59
 BASE_ALPINE = alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 docker-base:
 	@for spec in "$(BASE_NODE)" "$(BASE_GOLANG)" "$(BASE_ALPINE)"; do \
-		if docker image inspect "$$spec" >/dev/null 2>&1; then \
+		if docker image inspect "$$spec" >/dev/null 2>&1 || docker image inspect "$(DOCKER_MIRROR)/library/$$spec" >/dev/null 2>&1; then \
 			echo "✅ 本地已有 $$spec"; \
 		else \
-			repo=$${spec%%@*}; digest=$${spec##*@}; \
+			repo=$$(echo "$$spec" | cut -d@ -f1); \
 			echo "▶ 本地缺失，从镜像源补 $$spec"; \
-			docker pull "$(DOCKER_MIRROR)/library/$$repo@$$digest" || exit 1; \
-			docker tag "$(DOCKER_MIRROR)/library/$$repo@$$digest" "$$repo"; \
+			docker pull "$(DOCKER_MIRROR)/library/$$spec" || exit 1; \
+			docker tag "$(DOCKER_MIRROR)/library/$$spec" "$$repo"; \
 		fi; \
 	done
 

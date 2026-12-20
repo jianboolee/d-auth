@@ -18,7 +18,7 @@
 # 镜像源按 digest 补拉。升级版本时同步改 Makefile 的 BASE_* 变量。
 # ============================================================
 
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375b104f4ce695701f0e8cd496400 AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS web
 
 WORKDIR /src
 COPY package.json package-lock.json ./
