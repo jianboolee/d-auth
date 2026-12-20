@@ -62,7 +62,19 @@
 - **开关关闭时页面走原 @click 直发，行为与从前逐字节一致**；探针失败也按关闭处理
   （服务端开关才是最终闸门）。
 
-## 四、开启步骤（生产）
+## 四、控制台两个参数：prefix 与 ekey
+
+- **prefix（身份标）：必需**。前端 SDK 初始化的全局参数
+  （`AliyunCaptchaConfig.prefix`），已实现：`DAUTH_CAPTCHA_PREFIX` →
+  `/v1/auth/captcha-config` → 前端。
+- **ekey：当前不需要**。它只用于 **V3 架构的可选「加密模式」**：服务端用 ekey
+  把 `sceneId&timestamp&expireTime` 做 AES-256-CBC 加密生成 `EncryptedSceneId`
+  给前端初始化，防止 sceneId 泄露被盗用；V2 架构完全用不到。
+  我们的服务端二次校验已显式传 SceneId 防篡改（F012），sceneId 本身类似 appid
+  属公开信息，加密模式收益有限。**控制台不要开启场景的「加密模式」开关**；
+  将来若要开，需补 `DAUTH_CAPTCHA_EKEY` + EncryptedSceneId 生成接口 + 前端传参。
+
+## 五、开启步骤（生产）
 
 1. 阿里云控制台开通验证码 2.0，创建 **Web/H5** 接入场景，记下 `SceneId` 与
    概览页「身份标」`prefix`；RAM 用户授 `AliyunYundunAFSFullAccess`。
@@ -73,7 +85,7 @@
    `CAPTCHA_REQUIRED`；`/v1/auth/captcha-config` 返回 enabled=true。
 5. 关闭回退：`DAUTH_CAPTCHA_ENABLED=false` 重启即可，无需回滚代码。
 
-## 五、对其它项目的影响（待办，本次未动）
+## 六、对其它项目的影响（待办，本次未动）
 
 - **子系统 BFF（gosdk）**：`SendSMS` 签名未变（不带 token）。开关开启后，
   经 BFF 代理的发码会被 `CAPTCHA_REQUIRED` 拒绝。需要：gosdk `SendSMS` 增加

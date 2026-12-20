@@ -90,6 +90,16 @@ if [ "$CHECK_ONLY" = "1" ]; then
 fi
 
 # ---------- 拉取并启动 ----------
+# ACR 登录态可能过期：.env.prod 配了 DOCKER_USERNAME/DOCKER_PASSWORD 就先登录
+# （不回显）。注意 env_file 会把这两个键也带进应用容器环境，介意的话只在
+# 本机 deploy/.env.prod 保留（make docker-login 用），服务器沿用 root 的 docker login。
+ACR_USER=$(getenv DOCKER_USERNAME)
+ACR_PASS=$(getenv DOCKER_PASSWORD)
+if [ -n "$ACR_USER" ] && [ -n "$ACR_PASS" ]; then
+  echo "▶ 登录镜像仓库（${REGISTRY%%/*}）"
+  printf '%s' "$ACR_PASS" | docker login "${REGISTRY%%/*}" --username "$ACR_USER" --password-stdin
+fi
+
 echo "▶ 拉取镜像 ${REGISTRY}:${DOCKER_TAG}"
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" pull
 

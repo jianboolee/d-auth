@@ -1,5 +1,5 @@
 .PHONY: help install api web migrate up down stop tidy \
-	docker-build docker-release docker-push docker-run nginx-push \
+	docker-build docker-release docker-login docker-push docker-run nginx-push \
 	docker-dev docker-dev-down docker-dev-logs docker-dev-build \
 	bare-build bare-deploy bare-check bare-rollback
 
@@ -166,12 +166,29 @@ docker-release:
 	docker build --platform $(DOCKER_PLATFORMS) -t $(DOCKER_IMAGE):$(DOCKER_TAG) .
 	docker push $(DOCKER_IMAGE):$(DOCKER_TAG)
 
+# ACR 登录：从 deploy/.env.prod 提取 DOCKER_USERNAME/DOCKER_PASSWORD（不回显）。
+# 解决本机 docker login 态过期 / Desktop credsStore 失效导致的 push denied。
+# 键缺失时跳过，沿用已有登录态。覆盖：make docker-login ACR_ENV_FILE=...
+ACR_ENV_FILE ?= deploy/.env.prod
+docker-login:
+	@if [ -f "$(ACR_ENV_FILE)" ]; then \
+		u=$$(sed -n 's/^DOCKER_USERNAME=//p' "$(ACR_ENV_FILE)" | head -1); \
+		p=$$(sed -n 's/^DOCKER_PASSWORD=//p' "$(ACR_ENV_FILE)" | head -1); \
+		if [ -n "$$u" ] && [ -n "$$p" ]; then \
+			printf '%s' "$$p" | docker login $$(echo $(REGISTRY) | cut -d/ -f1) --username "$$u" --password-stdin; \
+		else \
+			echo "ℹ️  $(ACR_ENV_FILE) 未配置 DOCKER_USERNAME/DOCKER_PASSWORD，沿用已有登录态"; \
+		fi; \
+	else \
+		echo "ℹ️  未找到 $(ACR_ENV_FILE)，沿用已有登录态"; \
+	fi
+
 # 构建并推送到阿里云私有仓库，同时打 git 版本标签与 latest。
 # 构建阶段在 BUILDPLATFORM 原生跑，Go 交叉编译到 TARGETARCH（见 Dockerfile）。
 # --provenance=false/--sbom=false：ACR 拒收 Buildx 默认 attestation 里的
 # application/vnd.oci.empty.v1+json（unknown manifest class）。
-# 需先 docker login $(REGISTRY 的域名部分)。覆盖：make docker-push REGISTRY=... RELEASE_TAG=v1.2.3
-docker-push:
+# 推送前自动 docker-login（见上）。覆盖：make docker-push REGISTRY=... RELEASE_TAG=v1.2.3
+docker-push: docker-login
 	@echo "推送 $(REGISTRY):$(RELEASE_TAG) 与 :latest ($(DOCKER_PLATFORMS))"
 	docker buildx build --platform $(DOCKER_PLATFORMS) \
 		--provenance=false --sbom=false \
