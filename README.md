@@ -85,7 +85,7 @@ make docker-run              # http://localhost:8680
 
 Portainer：粘贴 [deploy/portainer-stack.yml](deploy/portainer-stack.yml)，环境变量至少填 `POSTGRES_PASSWORD`、`DAUTH_MASTER_KEY`。已有数据库用 [deploy/portainer-stack-external-db.yml](deploy/portainer-stack-external-db.yml)。
 
-外层 nginx 模板见 [deploy/nginx/auth.x-rv.com.conf](deploy/nginx/auth.x-rv.com.conf)，推送：`make nginx-push NGINX_SERVER=root@host`。
+外层 nginx 模板见 [deploy/nginx/com.x-rv.auth.conf](deploy/nginx/com.x-rv.auth.conf)（入口与应用同机 39.106.1.234），推送：`make nginx-push`（默认目标即该机，可 `NGINX_SERVER=root@host` 覆盖）。
 
 生产建议：
 

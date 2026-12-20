@@ -168,8 +168,9 @@ for k in APP_ENV DAUTH_HTTP_ADDR HTTP_PORT DAUTH_JWT_PRIVATE_KEY_PATH; do
 - `rollback-to-docker.sh` 会主动 `systemctl disable --now d-auth`
 - 两种情况都**不会**同时跑起来抢端口
 
-这样做的收益是入口机 `39.107.77.69` 的 `proxy_pass http://172.17.8.168:8680`
-一个字都不用改，切换对上游透明。
+这样做的收益是同机入口 vhost 的 `proxy_pass http://127.0.0.1:8680`
+一个字都不用改，切换对上游透明。（入口曾在独立机器 `39.107.77.69`，
+退役后合并到本机，反代目标相应从内网 IP 变为回环。）
 
 ---
 
@@ -435,10 +436,10 @@ make bare-check
       **不是**「找不到任何私钥来源」
 - [ ] `.env.prod` 里没有 `APP_ENV` / `DAUTH_HTTP_ADDR` / `HTTP_PORT` /
       `DAUTH_JWT_PRIVATE_KEY_PATH`（预检会自动拦）
-- [ ] `DAUTH_TRUSTED_PROXIES` 含 `172.17.255.63`
-- [ ] 业务机安全组没有对公网放行 8681
+- [ ] `DAUTH_TRUSTED_PROXIES` 含 `127.0.0.1`（入口与应用同机；docker 方案还需网关网段 `172.31.250.0/24`）
+- [ ] 业务机安全组没有对公网放行 8681，**也没有放行 8680**（12-19 事件攻击者直连 EIP:8680 绕过入口）
 - [ ] 部署后 `curl 127.0.0.1:8680/health` 返回 `{"status":"ok"}`
-- [ ] 从入口机 `curl https://auth.x-rv.com/health` 同样返回 ok
+- [ ] 公网 `curl https://auth.x-rv.com/health` 同样返回 ok
 - [ ] 用浏览器登录一次，确认能签发 token（验证私钥真的延续了）
 - [ ] `make bare-rollback` 试一次，确认能切回 Docker 再切回来
 - [ ] 备份 `/opt/d-auth/data/`（私钥 + 上传文件，这是唯一需要备份的目录）

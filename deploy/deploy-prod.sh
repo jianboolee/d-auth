@@ -63,10 +63,16 @@ case "$alg" in
     ;;
 esac
 
+# 入口 nginx 与应用同机（39.106.1.234），经 127.0.0.1:8680 → docker NAT 进容器：
+# 可信代理须含 127.0.0.1 与 docker 网关网段，否则 XFF 回溯提前停下，IP 限流误封全体。
 tp=$(getenv DAUTH_TRUSTED_PROXIES)
 case "$tp" in
-  *172.17.255.63*) ok "可信代理含入口机 172.17.255.63" ;;
-  *) echo "⚠️  DAUTH_TRUSTED_PROXIES 未包含入口机 IP，验证码 IP 限流可能误封全体：$tp" ;;
+  *127.0.0.1*) ok "可信代理含 127.0.0.1（同机入口 nginx 回环反代）" ;;
+  *) echo "⚠️  DAUTH_TRUSTED_PROXIES 不含 127.0.0.1：$tp" ;;
+esac
+case "$tp" in
+  *172.31.250.*) ok "可信代理含 docker 网关网段 172.31.250.0/24" ;;
+  *) echo "⚠️  DAUTH_TRUSTED_PROXIES 未包含 docker 网关网段，IP 限流可能误封全体：$tp" ;;
 esac
 
 command -v docker >/dev/null || fail "未安装 docker"

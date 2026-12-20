@@ -112,17 +112,16 @@ CLIENT_TEST / admin / abc123 / userB166332 / zz168071B2 / （空串）
   认证限流与 codes.Verify 原子校验（此前都只在本地）。上线验证：
   伪造 code 打 `web_console` → `WECHAT_NOT_CONFIGURED`；空 code → `INVALID_CODE`；
   authguard 的 IP 频率桶 / 失败计数在 Redis 正常记账；`mock-open-%` 账号数保持 0。
-- [x] **顺带修正 `DAUTH_TRUSTED_PROXIES`**：原值缺入口机 IP（只有
-  `127.0.0.1,::1,172.17.8.168,172.31.250.0/24`），经入口机的请求会全部塌缩成
-  入口机一个 IP——authguard 上线后会误封全体。已改为
-  `127.0.0.1,::1,172.17.255.63,172.31.250.0/24`，并经公网请求验证 `ip=` 解析为真实客户端 IP。
+- [x] **核对 `DAUTH_TRUSTED_PROXIES`**：入口已合并到应用同机 39.106.1.234
+  （老入口机 39.107.77.69 / 172.17.255.63 退役，仓库多处记录当时未跟上）。
+  正确值为 `127.0.0.1,::1,172.31.250.0/24`（同机回环 + docker 网关网段）；
+  上线当天曾按旧文档误加老入口机 IP，已移除。公网请求验证 `ip=` 解析为真实客户端 IP。
 - [x] `web_dask` 的 `wechat_app_id` 误填手机号 `18610866643`：已清空 appID 与
   secret（2026-12-20，备份 `/opt/d-auth/web_dask_client_backup_20261220.csv`），
   与其它 web client 一致，调 `/wechat/mini` 返回 `WECHAT_NOT_CONFIGURED`。
   真实小程序 `mp_dcamp` 凭据齐全，走 live，不受影响。
-- [ ] **入口机 nginx `limit_req` 未生效**：P0-4 的模板已在仓库，但入口机
-  `39.107.77.69` 的 SSH（22）从本机与业务机均超时，无法 `make nginx-push`。
-  50 并发打 `/v1/auth/legal` 全部 200，确认线上入口无兜底限流。
-  需要入口机的可达 SSH 通道后执行 `make nginx-push NGINX_SERVER=root@39.107.77.69`。
+- [x] **入口 nginx `limit_req` 已生效（2026-12-20）**：入口与应用同机
+  39.106.1.234，模板更名 `deploy/nginx/com.x-rv.auth.conf`（与线上同名，
+  对齐证书 / 日志路径与回环反代），`make nginx-push` 推送并 reload。
 - [ ] 登录类事件（成功登录、建号）目前不进 `auth_audit_logs`，本次只能靠 `ip=`
   与 `impl=` 日志推断来源。建议补「新账号创建速率」聚合告警。

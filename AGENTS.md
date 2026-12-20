@@ -15,7 +15,8 @@ make docker-push     # 构建 linux/amd64 并推送 ACR 的 :$(RELEASE_TAG) 与 
 
 相关文件：`Dockerfile`、`docker/`、`deploy/docker-compose.prod.yml`、
 `deploy/deploy-prod.sh`、`deploy/.env.prod.example`。
-入口机反代模板见 `deploy/nginx/auth.x-rv.com.conf`。
+入口反代模板见 `deploy/nginx/com.x-rv.auth.conf`（入口与应用同机 39.106.1.234，
+老入口机 39.107.77.69 已退役；`make nginx-push` 默认推这台）。
 
 ### 为什么是它
 
@@ -27,7 +28,7 @@ make docker-push     # 构建 linux/amd64 并推送 ACR 的 :$(RELEASE_TAG) 与 
 
 **裸机方案完整保留且不要删**（`deploy/baremetal/`、`make bare-*`），需要时仍可切：
 
-- 两套方案对外端口相同（8680），入口机 `deploy/nginx/auth.x-rv.com.conf` 无需改动
+- 两套方案对外端口相同（8680），入口 `deploy/nginx/com.x-rv.auth.conf` 无需改动
 - 共用同一份 `deploy/.env.prod`
 - **互斥**：8680 只能有一个占用者，切换脚本会自动停掉对面那一套
 
@@ -39,8 +40,9 @@ make docker-push     # 构建 linux/amd64 并推送 ACR 的 :$(RELEASE_TAG) 与 
 1. **JWT 私钥不能丢。** Docker 下在 `app_data` 卷的 `/app/data/jwt-private.pem`
    （裸机是 `/opt/d-auth/data/jwt-private.pem`）。切换方案时必须搬运，否则所有
    已签发 token 失效、JWKS 公钥变化、全部下游服务验签失败。
-2. **`DAUTH_TRUSTED_PROXIES` 必须含入口机 IP**（生产还有 docker 网关网段，见
-   `docker-compose.prod.yml` 注释）。否则所有请求被算作同一 IP，验证码 IP 限流会误封全体用户。
+2. **`DAUTH_TRUSTED_PROXIES` 必须含 `127.0.0.1` 与 docker 网关网段**
+   （入口 nginx 与应用同机，经回环反代进容器，见 `docker-compose.prod.yml` 注释）。
+   否则所有请求被算作同一 IP，验证码 IP 限流会误封全体用户。
 3. **推 ACR 时关掉 attestation。** `make docker-push` 已带 `--provenance=false --sbom=false`；
    ACR 拒收 `application/vnd.oci.empty.v1+json`，不要去掉这两项。
 4. **容器内 API 只给本容器 nginx 回环访问**（`HTTP_PORT=8681`）；对外是宿主 8680→容器 80，

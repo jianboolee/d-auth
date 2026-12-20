@@ -114,10 +114,11 @@ case "$alg" in
   *) fail "不支持的 DAUTH_JWT_ALG=$alg" ;;
 esac
 
+# 入口 nginx 与应用同机，回环反代；裸机没有 docker NAT 一跳，127.0.0.1 即可。
 tp=$(getenv DAUTH_TRUSTED_PROXIES)
 case "$tp" in
-  *172.17.255.63*) ok "可信代理含入口机 172.17.255.63" ;;
-  *) warn "DAUTH_TRUSTED_PROXIES 不含入口机 IP，验证码 IP 限流可能误封全体：$tp" ;;
+  *127.0.0.1*) ok "可信代理含 127.0.0.1（同机入口 nginx 回环反代）" ;;
+  *) warn "DAUTH_TRUSTED_PROXIES 不含 127.0.0.1，IP 限流可能误封全体：$tp" ;;
 esac
 
 case "$(getenv APP_PORT)" in

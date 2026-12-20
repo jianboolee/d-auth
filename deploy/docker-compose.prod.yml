@@ -11,9 +11,11 @@
 #     docker compose -f docker-compose.prod.yml --env-file .env.prod pull
 #     docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 #
-#   端口绑 0.0.0.0:${APP_PORT}（默认 8680），入口机 nginx（172.17.255.63）
-#   经内网 172.17.8.168:8680 反代到此。
-#   ⚠️ 绑所有网卡后公网 EIP 上也会监听，需用安全组只放行入口机内网 172.17.255.63。
+#   端口绑 0.0.0.0:${APP_PORT}（默认 8680），入口 nginx 与应用同机
+#   （39.106.1.234 的系统 nginx），经 127.0.0.1:8680 反代到此。
+#   ⚠️ 绑所有网卡后公网 EIP 上也会监听——12-19 事件里攻击者就是直连 EIP:8680
+#   绕过入口的。安全组应关闭 8680 的公网入站（只留 80/443）；确认无内网直连
+#   调用方后，也可把 ports 改为 "127.0.0.1:${APP_PORT}:80" 彻底收口。
 # ============================================================
 
 services:
@@ -32,7 +34,7 @@ services:
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
       TZ: ${TZ:-Asia/Shanghai}
     ports:
-      # 绑所有网卡；入口机经内网 172.17.8.168:8680 访问。
+      # 绑所有网卡；同机入口 nginx 经 127.0.0.1:8680 访问（公网直连应由安全组挡掉）。
       - "${APP_PORT:-8680}:80"
     volumes:
       - app_data:/app/data
@@ -49,9 +51,9 @@ services:
         max-file: "3"
 
 # 固定网段：容器网络可预测，便于把 docker 网关纳入 DAUTH_TRUSTED_PROXIES。
-# 请求链为 入口机nginx → 宿主:8680 → docker → 容器nginx → 127.0.0.1:8681(Go)，
+# 请求链为 同机入口nginx → 127.0.0.1:8680 → docker NAT → 容器nginx → 127.0.0.1:8681(Go)，
 # 容器 nginx 会把其直连对端追加进 X-Forwarded-For，该对端取自本网段，
-# 因此需在 DAUTH_TRUSTED_PROXIES 中信任本网段与入口机 IP，否则 XFF 回溯提前停下，
+# 因此需在 DAUTH_TRUSTED_PROXIES 中信任本网段与 127.0.0.1，否则 XFF 回溯提前停下，
 # 所有用户会被算作同一 IP。
 networks:
   default:

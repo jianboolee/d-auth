@@ -13,7 +13,7 @@
 #       nginx -t 失败时用备份自动回滚，并以非 0 退出。
 set -euo pipefail
 
-SERVER="${SERVER:-root@39.107.77.69}"
+SERVER="${SERVER:-root@39.106.1.234}"
 PORT="${PORT:-22}"
 REMOTE_DIR="${REMOTE_DIR:-/etc/nginx/conf.d}"
 BACKUP_DIR="$REMOTE_DIR/backups"

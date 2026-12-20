@@ -21,15 +21,16 @@
 - ✅ P0-3 微信生产 fail-closed —— 2026-10-31 重构时被改回「无条件 Mock 降级」
   并因此被利用（B3 真实发生，详见下文 P0-3）；2026-12-20 已重新落地，
   并把逃生口收窄为显式 `DAUTH_WECHAT_MOCK=true`
-- ✅ P0-4 入口 nginx `limit_req` 兜底（`deploy/nginx/auth.x-rv.com.conf`，已 nginx -t 验证）；
+- ✅ P0-4 入口 nginx `limit_req` 兜底（`deploy/nginx/com.x-rv.auth.conf`，已推送生效）；
   `DAUTH_TRUSTED_PROXIES` 核对为上线时的运维动作（deploy-prod.sh 有预检）
 - ⬜ P1 / P2 待排期
 
 **生产部署（2026-12-20）**：P0-1 / P0-2 / P0-3 已随镜像 `:8eaaf9d` 上线
-（此前修复只在本地，生产一直跑 `ecf89af`）。上线时顺带修正生产
-`DAUTH_TRUSTED_PROXIES` 缺入口机 IP 的问题（详见事件记录遗留项）。
-**P0-4 的入口机 nginx 配置尚未推送**：入口机 SSH 不可达，50 并发实测无
-`limit_req`；拿到可达通道后 `make nginx-push NGINX_SERVER=root@39.107.77.69`。
+（此前修复只在本地，生产一直跑 `ecf89af`）。**P0-4 同日落地**：入口已合并到
+应用同机 `39.106.1.234`（老入口机 39.107.77.69 退役），模板更名为
+`deploy/nginx/com.x-rv.auth.conf` 与线上同名，`make nginx-push` 推送。
+`DAUTH_TRUSTED_PROXIES` 相应为 `127.0.0.1,::1,172.31.250.0/24`（同机回环 +
+docker 网关网段，不再需要老入口机 IP）。
 
 审计范围（2026-12-19）：
 
@@ -37,7 +38,7 @@
 - `api/internal/modules/auth/service.go`（各登录路径）
 - `api/internal/httpx/router.go`、`middleware.go`、`handlers.go`（公开路由与中间件）
 - `api/internal/infra/wechat/wechat.go`（小程序登录 Mock 降级）
-- `deploy/nginx/auth.x-rv.com.conf`、`deploy/.env.prod.example`（入口与限流配置）
+- `deploy/nginx/com.x-rv.auth.conf`（时名 auth.x-rv.com.conf）、`deploy/.env.prod.example`（入口与限流配置）
 
 ## 一、现有防线（不要重复建设）
 
@@ -174,8 +175,8 @@ credential 校验前 `Guard.Check`，校验后 `Guard.Report` 按错误码记账
 
 #### P0-4 部署配置核对（防 B2 的限流塌缩）
 
-- 核对线上 `.env.prod` 的 `DAUTH_TRUSTED_PROXIES` 含入口机 `172.17.255.63`
-  与 docker 网关网段（deploy-prod.sh 已有预检，跑一遍）；
+- 核对线上 `.env.prod` 的 `DAUTH_TRUSTED_PROXIES` 含 `127.0.0.1` 与 docker
+  网关网段 `172.31.250.0/24`（入口与应用同机，deploy-prod.sh 已有预检，跑一遍）；
 - 入口 nginx 加兜底 `limit_req`（`/v1/auth/` 前缀，zone 按 binary_remote_addr，
   10r/s burst 20 nodelay），作为应用层之外的第二道闸。
 
