@@ -96,16 +96,19 @@ func New(cfg *config.Config) (*gin.Engine, error) {
 		EmailGlobalHour: cfg.EmailGlobalHour,
 		EmailGlobalDay:  cfg.EmailGlobalDay,
 	})
-	// 发码端点人机验证（阿里云验证码 2.0）：dev 用 Mock（固定 token），
-	// 生产走真实校验。总开关 DAUTH_CAPTCHA_ENABLED 默认关，关闭时行为与从前一致。
+	// 发码端点人机验证（阿里云验证码 2.0）：生产走真实校验；dev 默认用 Mock
+	// （固定 token dev-captcha-pass），但 dev 显式配了 AccessKey+SceneID 时同样
+	// 走真实校验——本地联调真实验证码流程用。总开关 DAUTH_CAPTCHA_ENABLED
+	// 默认关，关闭时行为与从前一致。
+	captchaReal := !cfg.IsDev() || (cfg.CaptchaAccessKeyID != "" && cfg.CaptchaSceneID != "")
 	var captchaVerifier captcha.Verifier = &captcha.Mock{}
-	if !cfg.IsDev() {
+	if captchaReal {
 		captchaVerifier = captcha.NewAliyun(cfg.CaptchaAccessKeyID, cfg.CaptchaAccessKeySecret,
 			cfg.CaptchaSceneID, cfg.CaptchaEndpoint, cfg.CaptchaTimeout)
 	}
 	if cfg.CaptchaEnabled {
-		slog.Info("captcha enabled on code-send endpoints", "dev_mock", cfg.IsDev(), "fail_open", cfg.CaptchaFailOpen)
-		if !cfg.IsDev() && (cfg.CaptchaAccessKeyID == "" || cfg.CaptchaSceneID == "") {
+		slog.Info("captcha enabled on code-send endpoints", "real_verifier", captchaReal, "fail_open", cfg.CaptchaFailOpen)
+		if captchaReal && (cfg.CaptchaAccessKeyID == "" || cfg.CaptchaSceneID == "") {
 			slog.Error("captcha enabled but AccessKey/SceneID missing: sends will fail closed",
 				"has_ak", cfg.CaptchaAccessKeyID != "", "has_scene", cfg.CaptchaSceneID != "")
 		}

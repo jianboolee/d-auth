@@ -36,8 +36,9 @@
   | `VerifyResult=false`（风险/重放/交互失败） | 400 `CAPTCHA_INVALID`，**永远拦截** |
   | 校验接口调用异常（网络/5xx/非 Success） | 默认 503 `CAPTCHA_UNAVAILABLE`（fail-closed）；`DAUTH_CAPTCHA_FAIL_OPEN=true` 时放行 + Error 日志 |
   | `VerifyCode=T002`（阿里云 QPS 容灾自动放行） | 放行但打 Error 告警（该窗口无防护） |
-- dev 环境用 Mock 校验器：固定 token `dev-captcha-pass`（`captcha.DevToken`），
-  不依赖阿里云凭据。
+- dev 环境默认用 Mock 校验器：固定 token `dev-captcha-pass`（`captcha.DevToken`），
+  不依赖阿里云凭据；**dev 显式配了 `DAUTH_CAPTCHA_ACCESS_KEY_ID` + `SCENE_ID`
+  时同样走真实阿里云校验**（本地联调真实验证码流程用，2026-12-20 实测通过）。
 - 配置探针：`GET /v1/auth/captcha-config`（公开）→ `{enabled, scene_id, prefix, region}`；
   关闭时只返回 `{enabled:false}`，不暴露场景信息。
 
