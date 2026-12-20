@@ -305,10 +305,8 @@ function switchMode(next: LoginMode) {
 }
 .agree a {
   color: var(--dauth-text, #1a1a1a);
-  text-decoration: none;
-}
-.agree a:hover {
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .tip {
   margin: 8px 0 0;
@@ -347,5 +345,11 @@ function switchMode(next: LoginMode) {
   justify-content: center;
   gap: 20px;
   margin-top: 24px;
+}
+/* 「密码登录 / 验证码登录」是同一处的模式切换入口，与上方协议链接一致地常驻下划线，
+   提示可点击；naive-ui 把文本渲染在 .n-button__content 里，故需 :deep 覆盖。 */
+.alt-row :deep(.n-button__content) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 </style>
